@@ -8,6 +8,7 @@ import { parseOp, type Op } from "../src/ops/apply.js";
 import { loadOrdersState, ordersConfig, type OrdersConfig } from "../src/orders/config.js";
 import { applyOrderOp, clientOrderId, inExtendedHours, inRegularSession, settleFollowUps, type OrderClient, type OrderContext } from "../src/orders/execute.js";
 import { base32Decode, base32Encode, stepOf, totpAt, verifyTotp } from "../src/orders/totp.js";
+import { SchwabAuthError } from "../src/providers/schwab.js";
 import { handleMessage, type WatchContext } from "../src/orders/watch.js";
 import type { NewOrder, OrderChange, WebullBalance, WebullOrder, WebullPosition } from "../src/providers/webull.js";
 import { openVault } from "../src/web/vault.js";
@@ -369,7 +370,19 @@ describe("Move to BIL", () => {
     expect(await applyOrderOp(op("cash.park", { account: "margin" }, {}, undefined, totpAt(SECRET, stepOf(after))), evening)).toMatchObject({ ok: true });
     expect(client.placed[0].orders[0]).toMatchObject({ symbol: "BIL", side: "BUY", limit_price: "91.51", time_in_force: "DAY", support_trading_session: "ALL" });
     const thin = { ...context(fakeClient({ positions: [], cash: 1000 })), now: () => after, bidAsk: () => Promise.resolve({ bid: 91.2, ask: 91.6 }) };
-    expect(await applyOrderOp(op("cash.park", { account: "margin" }, {}, undefined, totpAt(SECRET, stepOf(after) + 1)), thin)).toMatchObject({ ok: false, message: expect.stringContaining("no usable BIL ask") });
+    expect(await applyOrderOp(op("cash.park", { account: "margin" }, {}, undefined, totpAt(SECRET, stepOf(after) + 1)), thin)).toMatchObject({ ok: false, message: expect.stringContaining("spread is too wide") });
+  });
+
+  it("says the Schwab login expired, not that there is no ask, and publishes no number", async () => {
+    // 2026-11-23: a dead login was swallowed into "no usable BIL ask".
+    const client = fakeClient({ positions: [], cash: 1000 });
+    const expired = { ...context(client), bidAsk: () => Promise.reject(new SchwabAuthError("Token refresh failed (400)", { expired: true })) };
+    const r = await applyOrderOp(op("cash.park", { account: "margin" }), expired);
+    expect(r).toMatchObject({ ok: false, message: expect.stringContaining("Schwab login has expired"), detail: expect.stringContaining("Token refresh failed") });
+    expect(r.message).not.toMatch(/\d/);
+    const down = { ...context(client), bidAsk: () => Promise.reject(new Error("fetch failed")) };
+    expect(await applyOrderOp(op("cash.park", { account: "margin" }, {}, undefined, totpAt(SECRET, stepOf(NOW) + 1)), down)).toMatchObject({ ok: false, message: expect.stringContaining("couldn't be read") });
+    expect(client.placed).toEqual([]);
   });
 
   it("refuses under a share of spare cash, with a BIL buy working, or outside extended hours", async () => {

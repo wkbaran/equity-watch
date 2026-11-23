@@ -35,6 +35,8 @@ import {
   type WebullOrder,
   type WebullPosition,
 } from "../providers/webull.js";
+import { errorText } from "../errorText.js";
+import { SchwabAuthError } from "../providers/schwab.js";
 import { MARKET_TIME_ZONE, wallClock } from "../timezone.js";
 import { loadOrdersState, saveOrdersState, type OrdersConfig, type StopFollowUp } from "./config.js";
 import { verifyTotp } from "./totp.js";
@@ -64,7 +66,11 @@ export interface OrderContext {
   cashEquivalents: string[];
   /** A last price for a symbol Webull doesn't hold here (Schwab); null when there is none. */
   quote(symbol: string): Promise<number | null>;
-  /** The current bid and ask (Schwab), which BIL is bought and sold at; null when either is missing. */
+  /**
+   * The current bid and ask (Schwab), which BIL is bought and sold at; null when
+   * either is missing. Throws when Schwab can't be read, so an expired login
+   * reads as that and not as a missing quote.
+   */
   bidAsk(symbol: string): Promise<{ bid: number; ask: number } | null>;
   now(): Date;
   sleep(ms: number): Promise<void>;
@@ -222,18 +228,34 @@ function parking(ctx: OrderContext, account: Account): WebullPosition | undefine
   return undefined;
 }
 
+type BilPrice = { price: number } | { why: string; detail: string };
+
 /**
  * The price a cash equivalent trades at here: bought at the ask, sold at the
  * bid (the user's rule, 2026-10-26), so it fills without paying past the
- * spread. Null with no quote, or one too far from the last price to trust.
+ * spread. Refused with no quote, one too far from the last price to trust, or
+ * a thin book outside the regular session. `why` is published, so it carries
+ * no number; `detail` does.
  */
-async function bilPrice(ctx: OrderContext, symbol: string, side: "BUY" | "SELL", last: number | null): Promise<number | null> {
-  const quote = await ctx.bidAsk(symbol);
-  const price = quote === null ? null : side === "BUY" ? quote.ask : quote.bid;
-  if (price === null || !(price > 0)) return null;
-  if (last !== null && last > 0 && Math.abs(price - last) > last * FAT_FINGER) return null;
-  if (bilSession(ctx.now()) === "ALL" && quote!.ask - quote!.bid > price * MAX_EXTENDED_SPREAD) return null;
-  return tick(price);
+async function bilPrice(ctx: OrderContext, symbol: string, side: "BUY" | "SELL", last: number | null): Promise<BilPrice> {
+  const want = side === "BUY" ? "ask" : "bid";
+  let quote: { bid: number; ask: number } | null;
+  try {
+    quote = await ctx.bidAsk(symbol);
+  } catch (err) {
+    const why = err instanceof SchwabAuthError && err.expired ? "the Schwab login has expired" : `Schwab couldn't be read for a ${symbol} quote`;
+    return { why, detail: errorText(err) };
+  }
+  if (quote === null) return { why: `Schwab's quote has no ${symbol} ${want}`, detail: "no bid or ask in the quote" };
+  const price = quote[want];
+  if (!(price > 0)) return { why: `Schwab's quote has no ${symbol} ${want}`, detail: `bid ${quote.bid}, ask ${quote.ask}` };
+  if (last !== null && last > 0 && Math.abs(price - last) > last * FAT_FINGER) {
+    return { why: `the ${want} is too far from the last price to trust`, detail: `bid ${quote.bid}, ask ${quote.ask}, last ${last}` };
+  }
+  if (bilSession(ctx.now()) === "ALL" && quote.ask - quote.bid > price * MAX_EXTENDED_SPREAD) {
+    return { why: "the spread is too wide outside the regular session", detail: `bid ${quote.bid}, ask ${quote.ask}` };
+  }
+  return { price: tick(price) };
 }
 
 export async function applyOrderOp(op: Op, ctx: OrderContext): Promise<OrderOutcome> {
@@ -558,10 +580,11 @@ async function cover(op: Op, ctx: OrderContext, account: Account): Promise<Order
   if (!inExtendedHours(ctx.now())) {
     return no(bil.symbol, "Not sent: the market is closed, extended hours included (04:00-20:00 New York).");
   }
-  const bid = await bilPrice(ctx, bil.symbol, "SELL", bil.lastPrice);
-  if (bid === null) {
-    return no(bil.symbol, `Not sent: there is no usable ${bil.symbol} bid to sell at.`);
+  const quoted = await bilPrice(ctx, bil.symbol, "SELL", bil.lastPrice);
+  if ("why" in quoted) {
+    return no(bil.symbol, `Not sent: there is no usable ${bil.symbol} bid to sell at: ${quoted.why}.`, quoted.detail);
   }
+  const bid = quoted.price;
   const quantity = Math.min(Math.ceil(-cash / bid), Math.floor(bil.quantity + 1e-9));
   const order = newOrder(clientOrderId(op.id, "cover"), bil.symbol, "SELL", "LIMIT", quantity, { limit: bid }, "DAY", bilSession(ctx.now()));
   const { placed, already } = await placeOnce(ctx, account, [order]);
@@ -587,10 +610,11 @@ async function park(op: Op, ctx: OrderContext, account: Account): Promise<OrderO
   if (!inExtendedHours(ctx.now())) {
     return no(symbol, "Not sent: the market is closed, extended hours included (04:00-20:00 New York).");
   }
-  const ask = await bilPrice(ctx, symbol, "BUY", held(account, symbol)?.lastPrice ?? null);
-  if (ask === null) {
-    return no(symbol, `Not sent: there is no usable ${symbol} ask to buy at.`);
+  const quoted = await bilPrice(ctx, symbol, "BUY", held(account, symbol)?.lastPrice ?? null);
+  if ("why" in quoted) {
+    return no(symbol, `Not sent: there is no usable ${symbol} ask to buy at: ${quoted.why}.`, quoted.detail);
   }
+  const ask = quoted.price;
   const committed = account.open
     .filter((o) => o.side === "BUY")
     .reduce((sum, o) => sum + Math.max(0, o.totalQuantity - o.filledQuantity) * (o.limitPrice ?? 0), 0);
@@ -700,10 +724,11 @@ async function buy(op: Op, ctx: OrderContext, account: Account, symbol: string |
     if (account.open.some((o) => o.symbol === bil!.symbol && o.side === "SELL")) {
       return no(symbol, `Not sent: a ${bil!.symbol} sell order is already working; let it finish first.`);
     }
-    const bid = await bilPrice(ctx, bil!.symbol, "SELL", bil!.lastPrice);
-    if (bid === null) {
-      return no(symbol, `Not sent: there is no usable ${bil!.symbol} bid to sell at, so it can't be funded.`);
+    const quoted = await bilPrice(ctx, bil!.symbol, "SELL", bil!.lastPrice);
+    if ("why" in quoted) {
+      return no(symbol, `Not sent: there is no usable ${bil!.symbol} bid to sell at, so it can't be funded: ${quoted.why}.`, quoted.detail);
     }
+    const bid = quoted.price;
     const bilShares = Math.min(Math.ceil(shortfall / bid), Math.floor(bil!.quantity + 1e-9));
     if (bilShares * bid < shortfall) {
       return no(symbol, "Not sent: it costs more than the account's cash and BIL together, and orders here never borrow.", `cost ${cost.toFixed(2)}, cash ${cash}, BIL at the bid ${(bilShares * bid).toFixed(2)}`);

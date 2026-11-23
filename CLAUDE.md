@@ -1346,7 +1346,10 @@ order was sent.
   the sealed `orders.json` and `orders.log.jsonl` only.
 - **BIL is bought at the ask and sold at the bid** (the user's rule, 2026-10-26),
   read from Schwab as the order is sent (`bilPrice`). With no quote it refuses;
-  don't fall back to the last price, which is what that rule replaced.
+  don't fall back to the last price, which is what that rule replaced. The
+  context's `bidAsk` throws rather than returning null on a Schwab error, and
+  each refusal names its reason: on 2026-11-23 a dead login was swallowed and
+  Move to BIL said only "no usable BIL ask", which sent us hunting the spread.
 - **A buy's stop is never a combo leg** (the user's call, 2026-10-26). The buy
   goes out alone and a `StopFollowUp` in `orders-state.json` waits for the fill;
   `settleFollowUps` (every 30s in the watcher loop) places the stop, or with

@@ -2136,13 +2136,10 @@ async function cmdOrdersWatch(opts: OrdersWatchOpts): Promise<void> {
           return null;
         }
       },
+      // Throws, so an expired login reaches the refusal as that, not as "no ask".
       bidAsk: async (symbol) => {
-        try {
-          const q = (await market.getQuotes([symbol])).get(symbol);
-          return q?.bid !== undefined && q.ask !== undefined ? { bid: q.bid, ask: q.ask } : null;
-        } catch {
-          return null;
-        }
+        const q = (await market.getQuotes([symbol])).get(symbol);
+        return q?.bid !== undefined && q.ask !== undefined ? { bid: q.bid, ask: q.ask } : null;
       },
       now: () => new Date(),
       sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
@@ -2155,7 +2152,7 @@ async function cmdOrdersWatch(opts: OrdersWatchOpts): Promise<void> {
     upload: bucket ? s3Uploader(bucket, region, process.env.S3_PREFIX ?? "") : async () => undefined,
     log: (line) => console.log(line),
     ...(opts.heartbeat !== undefined ? { heartbeatFile: opts.heartbeat } : {}),
-    // The ticket's quote. Unlike the two above it throws, so a dead Schwab
+    // The ticket's quote. Like bidAsk, and unlike quote, it throws, so a dead Schwab
     // login reads as "couldn't read" rather than "no quote for this symbol".
     snapshot: async (symbol) => {
       const q = (await market.getQuotes([symbol])).get(symbol);
