@@ -350,6 +350,7 @@
   tr.focused > td { background: var(--raised); }
   tr.focused > td:first-child, tr.jumped > td:first-child { box-shadow: inset 3px 0 0 var(--signal); }
   :is(#alerts-table, #alerts-head) th { cursor: default; }
+  :is(#alerts-table, #alerts-head) th.sortable { cursor: pointer; }
   :is(#alerts-table, #alerts-head) th:is(:nth-child(2), :nth-child(3)), #alerts-table td.dir { text-align: left; }
   #alerts-table td.cond { text-align: left; white-space: normal; min-width: 14rem; color: var(--sub); }
   /*
@@ -852,6 +853,9 @@
         <option value="closest">Sort: closest to level</option>
         <option value="triggered">Sort: most triggered</option>
         <option value="recent">Sort: recently fired</option>
+        <option value="leastRecent">Sort: least recently fired</option>
+        <option value="vsLevelDesc">Sort: vs level, high to low</option>
+        <option value="vsLevelAsc">Sort: vs level, low to high</option>
         <option value="newest">Sort: newest</option>
       </select>
     </div>

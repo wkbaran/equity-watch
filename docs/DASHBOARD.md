@@ -136,7 +136,9 @@ number as the rail and the overview tile.
   view is open so the every-minute poll of `dashboard.json` stays small. Each row
   shows the condition in words, its level, the current price and distance, how often
   it has fired, and when. You can search, filter by kind, and sort (symbol, closest
-  to level, most triggered, recently fired, newest). A trailing trigger or moving
+  to level, most triggered, recently or least recently fired, vs level either way,
+  newest). Clicking the "vs level" or "Last fired" header sorts by that column, and
+  a second click reverses it; alerts with no value there sort last. A trailing trigger or moving
   average shows as "moving". An A–Z rail appears under the symbol sort. Click a row
   for its details and recent triggers. The header row (Holdings' too) stays pinned under the queue
   strip as you scroll; the search box and the add form above it scroll away.

@@ -1326,6 +1326,50 @@ test.describe("the alphabet rail", () => {
   });
 });
 
+test.describe("sorting the alerts table by its headers", () => {
+  // Signed percents read off the "vs level" column, null where the cell has none.
+  const vsLevels = async (page: Page) =>
+    (await page.locator("#alerts-table tbody td:nth-child(6)").allInnerTexts()).map((t) => {
+      const n = Number.parseFloat(t.replace(/[^\d.+-]/g, ""));
+      return Number.isNaN(n) ? null : n;
+    });
+
+  const inOrder = (values: Array<number | null>, dir: 1 | -1) => {
+    const known = values.filter((v): v is number => v !== null);
+    const sorted = [...known].sort((a, b) => (a - b) * dir);
+    // Every null after every number, whichever way the column runs.
+    return known.join() === sorted.join() && values.slice(known.length).every((v) => v === null);
+  };
+
+  test("vs level sorts by the signed percent, and a second click reverses it", async ({ page }) => {
+    await openAlerts(page);
+    const header = page.locator("#alerts-head th", { hasText: "vs level" });
+    await header.click();
+    await expect(page.locator("#alerts-sort")).toHaveValue("vsLevelDesc");
+    await expect(page.locator("#alerts-table thead th", { hasText: "vs level" })).toHaveAttribute("aria-sort", "descending");
+    const first = await vsLevels(page);
+    expect(first.filter((v) => v !== null).length).toBeGreaterThan(1);
+    expect(inOrder(first, -1)).toBe(true);
+    await header.click();
+    await expect(page.locator("#alerts-sort")).toHaveValue("vsLevelAsc");
+    expect(inOrder(await vsLevels(page), 1)).toBe(true);
+    await expect(page.locator("#alerts-index")).toBeHidden();
+  });
+
+  test("Last fired starts most recent first, and the menu follows", async ({ page }) => {
+    await openAlerts(page);
+    const header = page.locator("#alerts-head th", { hasText: "Last fired" });
+    await header.click();
+    await expect(page.locator("#alerts-sort")).toHaveValue("recent");
+    await header.click();
+    await expect(page.locator("#alerts-sort")).toHaveValue("leastRecent");
+    await expect(page.locator("#alerts-table thead th", { hasText: "Last fired" })).toHaveAttribute("aria-sort", "ascending");
+    // Picking from the menu marks the header the same way.
+    await page.locator("#alerts-sort").selectOption("symbol");
+    await expect(page.locator("#alerts-table thead th[aria-sort]")).toHaveCount(0);
+  });
+});
+
 // The rail's drawer lists what this browser has queued, so a change can be
 // found again once its toast has gone. It reads the page's own pending list.
 test.describe("the rail's pending drawer", () => {

@@ -4666,7 +4666,22 @@
     closest: (a, b) => nullsLast(a.vsLevelPct === null ? null : Math.abs(a.vsLevelPct), b.vsLevelPct === null ? null : Math.abs(b.vsLevelPct), 1),
     triggered: (a, b) => b.triggerCount - a.triggerCount || nullsLast(a.lastTriggeredAt, b.lastTriggeredAt, -1),
     recent: (a, b) => nullsLast(a.lastTriggeredAt, b.lastTriggeredAt, -1),
+    leastRecent: (a, b) => nullsLast(a.lastTriggeredAt, b.lastTriggeredAt, 1),
+    vsLevelDesc: (a, b) => nullsLast(a.vsLevelPct, b.vsLevelPct, -1),
+    vsLevelAsc: (a, b) => nullsLast(a.vsLevelPct, b.vsLevelPct, 1),
     newest: (a, b) => b.createdAt.localeCompare(a.createdAt),
+  };
+
+  /**
+   * The alerts table's sortable headers, each a pair of ALERT_SORTS keys: the
+   * first is what a click on another column lands on (descending, as Holdings'
+   * columns start), the second what a second click flips to. Unlike "closest",
+   * "vs level" sorts by the signed percent, so above and below stay apart.
+   * Rows with no value (never fired, no price) sort last either way.
+   */
+  const ALERT_HEADER_SORTS = {
+    "vs level": ["vsLevelDesc", "vsLevelAsc"],
+    "Last fired": ["recent", "leastRecent"],
   };
 
   // ---- the A-Z rail ---------------------------------------------------------
@@ -4795,7 +4810,25 @@
       .sort(ALERT_SORTS[alertsFilter.sort] ?? ALERT_SORTS.symbol);
     $("alerts-status").textContent = `${rows.length} of ${alertsDoc.alerts.length} · prices ${ago(alertsDoc.generatedAt)}`;
 
-    const head = h("tr", {}, ...["Symbol", "Condition", "Direction", "Level", "Price", "vs level", "Fired", "Last fired"].map((l) => h("th", { text: l })));
+    const head = h(
+      "tr",
+      {},
+      ...["Symbol", "Condition", "Direction", "Level", "Price", "vs level", "Fired", "Last fired"].map((l) => {
+        const pair = ALERT_HEADER_SORTS[l];
+        if (!pair) return h("th", { text: l });
+        const at = pair.indexOf(alertsFilter.sort);
+        return h("th", {
+          text: l,
+          class: "sortable",
+          "aria-sort": at === -1 ? null : at === 0 ? "descending" : "ascending",
+          onclick: () => {
+            alertsFilter.sort = at === 0 ? pair[1] : pair[0];
+            $("alerts-sort").value = alertsFilter.sort;
+            renderAlerts();
+          },
+        });
+      })
+    );
     const open = (id) => (location.hash = alertHash(id));
     const body = rows.map((a) =>
       h(
