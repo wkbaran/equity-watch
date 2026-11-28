@@ -1350,6 +1350,13 @@ order was sent.
   context's `bidAsk` throws rather than returning null on a Schwab error, and
   each refusal names its reason: on 2026-11-23 a dead login was swallowed and
   Move to BIL said only "no usable BIL ask", which sent us hunting the spread.
+- **A BIL order's session comes from Schwab's market hours** (`bilSession`,
+  `OrderContext.marketSession`), not the 09:30-16:00 clock. On 2026-11-27, the
+  half day, a Sell BIL to cover at 13:31 New York went out as a `CORE` day order
+  half an hour after the close, and Webull refused it
+  (`OPENAPI_DAY_ORDER_NOT_ALLOWED_AFT_CORE_TIME_LIMIT`). The clock
+  (`inRegularSession`/`inExtendedHours`) is only the fallback when the hours
+  can't be read; don't make it the primary again.
 - **A buy's stop is never a combo leg** (the user's call, 2026-10-26). The buy
   goes out alone and a `StopFollowUp` in `orders-state.json` waits for the fill;
   `settleFollowUps` (every 30s in the watcher loop) places the stop, or with

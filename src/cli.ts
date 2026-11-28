@@ -2141,6 +2141,8 @@ async function cmdOrdersWatch(opts: OrdersWatchOpts): Promise<void> {
         const q = (await market.getQuotes([symbol])).get(symbol);
         return q?.bid !== undefined && q.ask !== undefined ? { bid: q.bid, ask: q.ask } : null;
       },
+      // Schwab's calendar, cached per day: a half day's regular session ends at 13:00.
+      marketSession: async (now) => sessionAt(await getMarketHoursCached(opts, marketDate(now)), now),
       now: () => new Date(),
       sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
     },

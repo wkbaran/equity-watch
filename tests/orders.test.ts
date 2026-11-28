@@ -486,6 +486,26 @@ describe("Move to BIL", () => {
     expect(await applyOrderOp(op("cash.park", { account: "margin" }, {}, undefined, totpAt(SECRET, stepOf(after) + 1)), thin)).toMatchObject({ ok: false, message: expect.stringContaining("spread is too wide") });
   });
 
+  it("takes the session from Schwab's hours: a half day's close, a holiday, and the clock when hours can't be read", async () => {
+    // 2026-11-27 13:31 New York: the clock calls it regular, Schwab says the regular session ended at 13:00.
+    const halfDay = new Date("2026-11-27T18:31:00.000Z");
+    const coverAt = (session: () => Promise<"pre" | "regular" | "post" | "closed">) => {
+      const client = fakeClient({ positions: [position("BIL", 100, 91.5)], cash: -450 });
+      return { client, ctx: { ...context(client), now: () => halfDay, marketSession: session } };
+    };
+    const post = coverAt(() => Promise.resolve("post"));
+    expect(await applyOrderOp(op("cash.cover", { account: "margin" }, {}, undefined, totpAt(SECRET, stepOf(halfDay))), post.ctx)).toMatchObject({ ok: true });
+    expect(post.client.placed[0].orders[0]).toMatchObject({ symbol: "BIL", side: "SELL", support_trading_session: "ALL" });
+
+    const holiday = coverAt(() => Promise.resolve("closed"));
+    expect(await applyOrderOp(op("cash.cover", { account: "margin" }, {}, undefined, totpAt(SECRET, stepOf(halfDay) - 1)), holiday.ctx)).toMatchObject({ ok: false, message: expect.stringContaining("market is closed") });
+    expect(holiday.client.placed).toEqual([]);
+
+    const unknown = coverAt(() => Promise.reject(new Error("Schwab down")));
+    expect(await applyOrderOp(op("cash.cover", { account: "margin" }, {}, undefined, totpAt(SECRET, stepOf(halfDay) + 1)), unknown.ctx)).toMatchObject({ ok: true });
+    expect(unknown.client.placed[0].orders[0]).toMatchObject({ support_trading_session: "CORE" });
+  });
+
   it("says the Schwab login expired, not that there is no ask, and publishes no number", async () => {
     // 2026-11-23: a dead login was swallowed into "no usable BIL ask".
     const client = fakeClient({ positions: [], cash: 1000 });

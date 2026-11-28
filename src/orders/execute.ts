@@ -37,6 +37,7 @@ import {
 } from "../providers/webull.js";
 import { errorText } from "../errorText.js";
 import { SchwabAuthError } from "../providers/schwab.js";
+import type { Session } from "../marketHours.js";
 import { MARKET_TIME_ZONE, wallClock } from "../timezone.js";
 import { loadOrdersState, saveOrdersState, type OrdersConfig, type StopFollowUp } from "./config.js";
 import { verifyTotp } from "./totp.js";
@@ -72,6 +73,8 @@ export interface OrderContext {
    * reads as that and not as a missing quote.
    */
   bidAsk(symbol: string): Promise<{ bid: number; ask: number } | null>;
+  /** The market session at `now` from Schwab's hours (holidays, half days); absent or throwing, the weekday clock decides. */
+  marketSession?(now: Date): Promise<Session>;
   now(): Date;
   sleep(ms: number): Promise<void>;
 }
@@ -141,10 +144,25 @@ export function inExtendedHours(now: Date): boolean {
 /**
  * The session a cash equivalent's order goes out in: the regular session when
  * it is open, otherwise extended hours, so moving cash in or out of BIL needn't
- * wait for the open (the user's call, 2026-10-28).
+ * wait for the open (the user's call, 2026-10-28). Null with the market closed.
+ *
+ * Read from Schwab's market hours when the watcher has them, and from the
+ * weekday clock only when it can't: on 2026-11-27, the half day after
+ * Thanksgiving, the clock said "regular" at 13:31 New York, half an hour after
+ * the close, and Webull refused the CORE day order it sent.
  */
-function bilSession(now: Date): "CORE" | "ALL" {
-  return inExtendedHours(now) && !inRegularSession(now) ? "ALL" : "CORE";
+async function bilSession(ctx: OrderContext): Promise<"CORE" | "ALL" | null> {
+  const now = ctx.now();
+  let session: Session | null = null;
+  try {
+    session = (await ctx.marketSession?.(now)) ?? null;
+  } catch {
+    /* hours unknown: the clock below */
+  }
+  if (session === null) {
+    return inRegularSession(now) ? "CORE" : inExtendedHours(now) ? "ALL" : null;
+  }
+  return session === "regular" ? "CORE" : session === "closed" ? null : "ALL";
 }
 
 function newOrder(
@@ -237,7 +255,7 @@ type BilPrice = { price: number } | { why: string; detail: string };
  * a thin book outside the regular session. `why` is published, so it carries
  * no number; `detail` does.
  */
-async function bilPrice(ctx: OrderContext, symbol: string, side: "BUY" | "SELL", last: number | null): Promise<BilPrice> {
+async function bilPrice(ctx: OrderContext, symbol: string, side: "BUY" | "SELL", last: number | null, session: "CORE" | "ALL"): Promise<BilPrice> {
   const want = side === "BUY" ? "ask" : "bid";
   let quote: { bid: number; ask: number } | null;
   try {
@@ -252,7 +270,7 @@ async function bilPrice(ctx: OrderContext, symbol: string, side: "BUY" | "SELL",
   if (last !== null && last > 0 && Math.abs(price - last) > last * FAT_FINGER) {
     return { why: `the ${want} is too far from the last price to trust`, detail: `bid ${quote.bid}, ask ${quote.ask}, last ${last}` };
   }
-  if (bilSession(ctx.now()) === "ALL" && quote.ask - quote.bid > price * MAX_EXTENDED_SPREAD) {
+  if (session === "ALL" && quote.ask - quote.bid > price * MAX_EXTENDED_SPREAD) {
     return { why: "the spread is too wide outside the regular session", detail: `bid ${quote.bid}, ask ${quote.ask}` };
   }
   return { price: tick(price) };
@@ -744,16 +762,17 @@ async function cover(op: Op, ctx: OrderContext, account: Account): Promise<Order
   if (account.open.some((o) => o.symbol === bil.symbol && o.side === "SELL")) {
     return no(bil.symbol, `Not sent: a ${bil.symbol} sell order is already working.`);
   }
-  if (!inExtendedHours(ctx.now())) {
-    return no(bil.symbol, "Not sent: the market is closed, extended hours included (04:00-20:00 New York).");
+  const session = await bilSession(ctx);
+  if (session === null) {
+    return no(bil.symbol, "Not sent: the market is closed, extended hours included.");
   }
-  const quoted = await bilPrice(ctx, bil.symbol, "SELL", bil.lastPrice);
+  const quoted = await bilPrice(ctx, bil.symbol, "SELL", bil.lastPrice, session);
   if ("why" in quoted) {
     return no(bil.symbol, `Not sent: there is no usable ${bil.symbol} bid to sell at: ${quoted.why}.`, quoted.detail);
   }
   const bid = quoted.price;
   const quantity = Math.min(Math.ceil(-cash / bid), Math.floor(bil.quantity + 1e-9));
-  const order = newOrder(clientOrderId(op.id, "cover"), bil.symbol, "SELL", "LIMIT", quantity, { limit: bid }, "DAY", bilSession(ctx.now()));
+  const order = newOrder(clientOrderId(op.id, "cover"), bil.symbol, "SELL", "LIMIT", quantity, { limit: bid }, "DAY", session);
   const { placed, already } = await placeOnce(ctx, account, [order]);
   const short = quantity * bid < -cash ? ` That is all of it, and still short ${(-cash - quantity * bid).toFixed(2)}.` : "";
   return ok(bil.symbol, `Selling ${bil.symbol} to cover the margin debit.`, `${sentText([order], placed, already)}; cash ${cash}.${short}`);
@@ -774,10 +793,11 @@ async function park(op: Op, ctx: OrderContext, account: Account): Promise<OrderO
   if (account.open.some((o) => o.symbol === symbol && o.side === "BUY")) {
     return no(symbol, `Not sent: a ${symbol} buy order is already working.`);
   }
-  if (!inExtendedHours(ctx.now())) {
-    return no(symbol, "Not sent: the market is closed, extended hours included (04:00-20:00 New York).");
+  const session = await bilSession(ctx);
+  if (session === null) {
+    return no(symbol, "Not sent: the market is closed, extended hours included.");
   }
-  const quoted = await bilPrice(ctx, symbol, "BUY", held(account, symbol)?.lastPrice ?? null);
+  const quoted = await bilPrice(ctx, symbol, "BUY", held(account, symbol)?.lastPrice ?? null, session);
   if ("why" in quoted) {
     return no(symbol, `Not sent: there is no usable ${symbol} ask to buy at: ${quoted.why}.`, quoted.detail);
   }
@@ -790,7 +810,7 @@ async function park(op: Op, ctx: OrderContext, account: Account): Promise<OrderO
   if (quantity < 1) {
     return no(symbol, `Not sent: the spare cash doesn't buy a whole ${symbol} share.`, `cash ${account.balance.cash}, in buy orders ${committed.toFixed(2)}, ask ${ask}`);
   }
-  const order = newOrder(clientOrderId(op.id, "park"), symbol, "BUY", "LIMIT", quantity, { limit: ask }, "DAY", bilSession(ctx.now()));
+  const order = newOrder(clientOrderId(op.id, "park"), symbol, "BUY", "LIMIT", quantity, { limit: ask }, "DAY", session);
   const { placed, already } = await placeOnce(ctx, account, [order]);
   return ok(symbol, `Buying ${symbol} with the spare cash.`,`${sentText([order], placed, already)}; cash ${account.balance.cash}, in buy orders ${committed.toFixed(2)}`);
 }
@@ -891,7 +911,9 @@ async function buy(op: Op, ctx: OrderContext, account: Account, symbol: string |
     if (account.open.some((o) => o.symbol === bil!.symbol && o.side === "SELL")) {
       return no(symbol, `Not sent: a ${bil!.symbol} sell order is already working; let it finish first.`);
     }
-    const quoted = await bilPrice(ctx, bil!.symbol, "SELL", bil!.lastPrice);
+    // Closed (a buy queued for the open): sent for the regular session, as the buy is.
+    const session = (await bilSession(ctx)) ?? "CORE";
+    const quoted = await bilPrice(ctx, bil!.symbol, "SELL", bil!.lastPrice, session);
     if ("why" in quoted) {
       return no(symbol, `Not sent: there is no usable ${bil!.symbol} bid to sell at, so it can't be funded: ${quoted.why}.`, quoted.detail);
     }
@@ -900,7 +922,7 @@ async function buy(op: Op, ctx: OrderContext, account: Account, symbol: string |
     if (bilShares * bid < shortfall) {
       return no(symbol, "Not sent: it costs more than the account's cash and BIL together, and orders here never borrow.", `cost ${cost.toFixed(2)}, cash ${cash}, BIL at the bid ${(bilShares * bid).toFixed(2)}`);
     }
-    const sale = newOrder(clientOrderId(op.id, "fund"), bil!.symbol, "SELL", "LIMIT", bilShares, { limit: bid }, "DAY", bilSession(ctx.now()));
+    const sale = newOrder(clientOrderId(op.id, "fund"), bil!.symbol, "SELL", "LIMIT", bilShares, { limit: bid }, "DAY", session);
     const sold = await placeOnce(ctx, account, [sale]);
     funding = `${sentText([sale], sold.placed, sold.already)}; `;
     if (account.type !== "MARGIN") {
