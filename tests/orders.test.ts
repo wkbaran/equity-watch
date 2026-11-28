@@ -106,7 +106,19 @@ interface Fake extends OrderClient {
   detail: Map<string, string[]>;
 }
 
-function fakeClient(state: { positions: WebullPosition[]; cash: number; open?: WebullOrder[]; previewCost?: number; refuse?: boolean }): Fake {
+/**
+ * A fake Webull. A replace changes the open order it names, as Webull's does
+ * when it works, unless its client id is in `drop` (Webull accepting the
+ * change and not applying it). A cancel leaves the order reading CANCELLED.
+ */
+function fakeClient(state: {
+  positions: WebullPosition[];
+  cash: number;
+  open?: WebullOrder[];
+  previewCost?: number;
+  refuse?: boolean;
+  drop?: Set<string>;
+}): Fake {
   const fake: Fake = {
     placed: [],
     replaced: [],
@@ -116,9 +128,13 @@ function fakeClient(state: { positions: WebullPosition[]; cash: number; open?: W
     positions: () => Promise.resolve(state.positions),
     balance: () => Promise.resolve({ cash: state.cash, settledCash: state.cash, unsettledCash: 0, buyingPower: null, marketValue: 0, netLiquidation: 0 } satisfies WebullBalance),
     openOrders: () => Promise.resolve(state.open ?? []),
-    orderDetail: (_a, id) => {
+    orderDetail: async (a, id) => {
       const statuses = fake.detail.get(id);
-      if (statuses === undefined || statuses.length === 0) return Promise.reject(new Error("not found"));
+      if (statuses === undefined || statuses.length === 0) {
+        const known = (await fake.openOrders(a)).find((o) => o.clientOrderId === id);
+        if (known === undefined) throw new Error("not found");
+        return [fake.cancelled.includes(id) ? { ...known, status: "CANCELLED" } : known];
+      }
       const status = statuses.length > 1 ? statuses.shift()! : statuses[0];
       if (status === "NONE") return Promise.reject(new Error("not found"));
       return Promise.resolve([{ ...working(id, "X", "SELL", "LIMIT", 1), status, filledQuantity: fake.filled.get(id) ?? 0 }]);
@@ -132,7 +148,16 @@ function fakeClient(state: { positions: WebullPosition[]; cash: number; open?: W
       fake.placed.push({ orders, ...(combo !== undefined ? { combo } : {}) });
       return { orderId: `W-${orders[0].client_order_id}`, clientOrderId: orders[0].client_order_id, comboOrderId: null };
     },
-    replaceOrder: (_a, change) => (fake.replaced.push(change), Promise.resolve({ orderId: "W-r", clientOrderId: change.client_order_id, comboOrderId: null })),
+    replaceOrder: async (a, change) => {
+      fake.replaced.push(change);
+      const target = (await fake.openOrders(a)).find((o) => o.clientOrderId === change.client_order_id);
+      if (target !== undefined && !state.drop?.has(change.client_order_id)) {
+        target.totalQuantity = Number(change.quantity) + target.filledQuantity;
+        if (change.stop_price !== undefined) target.stopPrice = Number(change.stop_price);
+        if (change.limit_price !== undefined) target.limitPrice = Number(change.limit_price);
+      }
+      return { orderId: "W-r", clientOrderId: change.client_order_id, comboOrderId: null };
+    },
     cancelOrder: (_a, id) => (fake.cancelled.push(id), Promise.resolve({ orderId: "W-c", clientOrderId: id, comboOrderId: null })),
   };
   return fake;
@@ -253,7 +278,7 @@ describe("stops", () => {
     const moved = await applyOrderOp(op("stop.replace", { account: "margin", symbol: "AAA", clientOrderId: "ewstop1" }, { stopPrice: 46 }, { stopPrice: 44, quantity: 10 }), ctx);
     expect(moved.ok).toBe(true);
     expect(client.replaced).toEqual([{ client_order_id: "ewstop1", quantity: "10", stop_price: "46.00" }]);
-    const cancelled = await applyOrderOp(op("stop.cancel", { account: "margin", symbol: "AAA", clientOrderId: "ewstop1" }, {}, { stopPrice: 44 }, totpAt(SECRET, stepOf(NOW) + 1)), ctx);
+    const cancelled = await applyOrderOp(op("stop.cancel", { account: "margin", symbol: "AAA", clientOrderId: "ewstop1" }, {}, { stopPrice: 46 }, totpAt(SECRET, stepOf(NOW) + 1)), ctx);
     expect(cancelled.ok).toBe(true);
     expect(client.cancelled).toEqual(["ewstop1"]);
   });
@@ -295,6 +320,94 @@ describe("stops", () => {
     ]);
     // One code for the lot: it is spent, and stops count toward no limit.
     expect(loadOrdersState(join(dir, "orders-state.json"))).toMatchObject({ usedTotpSteps: [stepOf(NOW)], sentToday: 0 });
+  });
+
+  describe("when Webull takes a stop change and doesn't apply it", () => {
+    function twoStops(drop: string[]) {
+      const open = [working("ewstopA", "AAA", "SELL", "STOP_LOSS", 10, { stop: 44 }), working("ewstopC", "CCC", "SELL", "STOP_LOSS", 5, { stop: 17 })];
+      return fakeClient({ positions: [position("AAA", 10, 50), position("CCC", 5, 20)], cash: 1000, open, drop: new Set(drop) });
+    }
+    const update = () =>
+      op("stops.update", {}, {
+        changes: [
+          { account: "margin", symbol: "AAA", clientOrderId: "ewstopA", expect: { stopPrice: 44, quantity: 10 }, stopPrice: 45.5 },
+          { account: "margin", symbol: "CCC", clientOrderId: "ewstopC", expect: { stopPrice: 17, quantity: 5 }, stopPrice: 18 },
+        ],
+      });
+
+    it("cancels the stop and places it again at the new price, leaving the ones that landed", async () => {
+      const client = twoStops(["ewstopA"]);
+      const o = update();
+      const r = await applyOrderOp(o, context(client));
+      expect(r).toMatchObject({
+        ok: true,
+        message: "Moved the stops: AAA, CCC. Webull didn't apply the change to AAA, so that stop was cancelled and placed again.",
+      });
+      expect(r.message).not.toMatch(/\d/);
+      expect(client.cancelled).toEqual(["ewstopA"]);
+      expect(client.placed).toHaveLength(1);
+      expect(client.placed[0].orders[0]).toMatchObject({
+        client_order_id: clientOrderId(o.id, "restop:ewstopA"),
+        symbol: "AAA",
+        side: "SELL",
+        order_type: "STOP_LOSS",
+        quantity: "10",
+        stop_price: "45.50",
+        time_in_force: "GTC",
+      });
+      expect(r.detail).toContain("dropped (Webull still has stop 44 for 10)");
+    });
+
+    it("does the same for a single stop.replace", async () => {
+      const client = twoStops(["ewstopA"]);
+      const r = await applyOrderOp(op("stop.replace", { account: "margin", symbol: "AAA", clientOrderId: "ewstopA" }, { stopPrice: 46 }, { stopPrice: 44, quantity: 10 }), context(client));
+      expect(r).toMatchObject({ ok: true, message: "Changed the AAA stop." });
+      expect(client.cancelled).toEqual(["ewstopA"]);
+      expect(client.placed[0].orders[0]).toMatchObject({ symbol: "AAA", stop_price: "46.00", quantity: "10" });
+    });
+
+    it("places nothing until Webull confirms the cancel", async () => {
+      const client = twoStops(["ewstopA"]);
+      client.detail.set("ewstopA", ["SUBMITTED"]);
+      const r = await applyOrderOp(update(), context(client));
+      expect(r.message).toBe("Moved the stop: CCC. Not moved: AAA (Webull didn't apply the AAA change, and hasn't confirmed cancelling the old stop. Check it in the app).");
+      expect(client.cancelled).toEqual(["ewstopA"]);
+      expect(client.placed).toEqual([]);
+    });
+
+    it("reports a stop that fills while it is being cancelled, and places no other", async () => {
+      const client = twoStops(["ewstopA"]);
+      client.detail.set("ewstopA", ["FILLED"]);
+      const r = await applyOrderOp(update(), context(client));
+      expect(r.message).toContain("Not moved: AAA (the AAA stop filled before it could be replaced)");
+      expect(client.placed).toEqual([]);
+    });
+
+    it("says loudly when the old stop is cancelled and the new one refused", async () => {
+      const client = fakeClient({
+        positions: [position("AAA", 10, 50)],
+        cash: 1000,
+        open: [working("ewstopA", "AAA", "SELL", "STOP_LOSS", 10, { stop: 44 })],
+        drop: new Set(["ewstopA"]),
+        refuse: true,
+      });
+      const r = await applyOrderOp(op("stop.replace", { account: "margin", symbol: "AAA", clientOrderId: "ewstopA" }, { stopPrice: 46 }, { stopPrice: 44, quantity: 10 }), context(client));
+      expect(r).toMatchObject({ ok: false, message: expect.stringContaining("AAA has no stop now: set one in the app") });
+      expect(r.message).not.toMatch(/\d/);
+    });
+
+    it("sends no cancel when the stop can't be read back", async () => {
+      const client = twoStops(["ewstopA"]);
+      // The first read (the account, before the change) works; every read-back fails.
+      const reads = { n: 0 };
+      const flaky = { ...client, openOrders: (a: string) => (++reads.n === 1 ? client.openOrders(a) : Promise.reject(new Error("timeout"))) };
+      const r = await applyOrderOp(update(), { ...context(client), client: flaky });
+      expect(r.message).toBe(
+        "No stops were moved. Not moved: AAA (Webull took the AAA change but couldn't be read back to confirm it. Check that stop in the app); CCC (Webull took the CCC change but couldn't be read back to confirm it. Check that stop in the app)."
+      );
+      expect(client.cancelled).toEqual([]);
+      expect(client.placed).toEqual([]);
+    });
   });
 
   it("refuses a malformed stops.update whole, and a duplicate stop in it", async () => {
@@ -459,6 +572,36 @@ describe("buying", () => {
     client.filled.set(buyId, 10);
     expect(await settleFollowUps(ctx)).toMatchObject([{ ok: true, message: "Grew the NEW stop with the buy's fills." }]);
     expect(client.replaced).toEqual([{ client_order_id: stopId, quantity: "10", stop_price: "46.00" }]);
+    expect(loadOrdersState(ctx.stateFile).followUps).toEqual([]);
+  });
+
+  it("places its stop again when Webull drops the change that grows it, and keeps the follow-up on a failure", async () => {
+    const positions: WebullPosition[] = [position("NEW", 4, 50)];
+    const open: WebullOrder[] = [];
+    const o = buy({ stopPrice: 46 });
+    const stopId = clientOrderId(o.id, "stop");
+    const client = fakeClient({ positions, cash: 1000, open, drop: new Set([stopId]) });
+    const ctx = context(client);
+    await applyOrderOp(o, ctx);
+    const buyId = clientOrderId(o.id, "buy");
+    client.detail.set(buyId, ["PARTIAL_FILLED"]);
+    client.filled.set(buyId, 4);
+    await settleFollowUps(ctx);
+    open.push(working(stopId, "NEW", "SELL", "STOP_LOSS", 4, { stop: 46 }));
+    positions[0] = position("NEW", 10, 50);
+    client.filled.set(buyId, 10);
+
+    // The cancel isn't confirmed: nothing placed, and the follow-up waits for the next pass.
+    client.detail.set(stopId, ["SUBMITTED"]);
+    expect(await settleFollowUps(ctx)).toMatchObject([{ ok: false, message: expect.stringContaining("hasn't confirmed cancelling") }]);
+    expect(client.placed).toHaveLength(2);
+    expect(loadOrdersState(ctx.stateFile).followUps).toHaveLength(1);
+
+    // Next pass, the cancel goes through: a new stop over all ten, and the follow-up remembers it.
+    client.detail.delete(stopId);
+    client.detail.set(buyId, ["FILLED"]);
+    expect(await settleFollowUps(ctx)).toMatchObject([{ ok: true, message: "Grew the NEW stop with the buy's fills." }]);
+    expect(client.placed[2].orders[0]).toMatchObject({ symbol: "NEW", quantity: "10", stop_price: "46.00" });
     expect(loadOrdersState(ctx.stateFile).followUps).toEqual([]);
   });
 

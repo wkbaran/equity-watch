@@ -405,16 +405,161 @@ async function placeStop(op: Op, ctx: OrderContext, account: Account, store: Hol
 }
 
 async function replace(op: Op, ctx: OrderContext, account: Account, symbol: string | null): Promise<OrderOutcome> {
+  const { outcome, edit } = await sendReplace(op, ctx, account, symbol);
+  return edit === null ? outcome : (await settleStopEdits(ctx, [{ edit, outcome }]))[0].outcome;
+}
+
+/**
+ * How many times, a second apart, a stop is read back after a replace before
+ * the change is judged dropped. Webull accepts a modify request and can then
+ * not apply it (2026-11-27: 21 of 33 stops in one update kept their old price,
+ * every replace answered with success). Its app does the same, saying "invalid
+ * parameter", and the cure there is the one used here: cancel, place anew.
+ */
+export const STOP_CONFIRM_TRIES = 6;
+const STOP_CONFIRM_POLL_MS = 1000;
+
+/** A stop's settled result; `recreated` is the client id of a stop placed in its place. Kept off the outcome, which is published. */
+interface SettledStop {
+  outcome: OrderOutcome;
+  recreated: string | null;
+}
+
+/** A stop replace sent to Webull and not yet seen to land. */
+interface StopEdit {
+  account: Account;
+  /** The order as read before the change. */
+  order: WebullOrder;
+  quantity: number;
+  stop: number;
+  /** The stop-limit's limit after the change; null for a plain stop. */
+  limit: number | null;
+  /** Seeds the client id of a stop placed in its place, so a redelivered op can't place two. */
+  seed: string;
+}
+
+function landed(o: WebullOrder | undefined, e: StopEdit): boolean {
+  if (o === undefined || o.stopPrice === null) return false;
+  const remaining = o.totalQuantity - o.filledQuantity;
+  return (
+    Math.abs(o.stopPrice - e.stop) < 1e-9 &&
+    Math.abs(remaining - e.quantity) < 1e-9 &&
+    (e.limit === null || (o.limitPrice !== null && Math.abs(o.limitPrice - e.limit) < 1e-9))
+  );
+}
+
+/**
+ * Reads each stop back until its change shows, then cancels and places anew
+ * the ones whose change never did. Returns one outcome per item, in order;
+ * an item's own `outcome` stands when its change landed. Never throws: some
+ * stops may already have moved, and the caller reports each.
+ */
+async function settleStopEdits(ctx: OrderContext, items: { edit: StopEdit; outcome: OrderOutcome }[]): Promise<SettledStop[]> {
+  const result: SettledStop[] = items.map((i) => ({ outcome: i.outcome, recreated: null }));
+  let waiting = items.map((_, n) => n);
+  let readError: string | null = null;
+  const lastSeen = new Map<number, WebullOrder | undefined>();
+  for (let attempt = 0; attempt < STOP_CONFIRM_TRIES && waiting.length > 0; attempt++) {
+    await ctx.sleep(STOP_CONFIRM_POLL_MS);
+    const byAccount = new Map<string, WebullOrder[]>();
+    readError = null;
+    try {
+      for (const n of waiting) {
+        const id = items[n].edit.account.id;
+        if (!byAccount.has(id)) byAccount.set(id, await ctx.client.openOrders(id));
+      }
+    } catch (err) {
+      readError = errorText(err);
+      continue;
+    }
+    waiting = waiting.filter((n) => {
+      const e = items[n].edit;
+      const seen = byAccount.get(e.account.id)!.find((o) => o.clientOrderId === e.order.clientOrderId);
+      lastSeen.set(n, seen);
+      return !landed(seen, e);
+    });
+  }
+  for (const n of waiting) {
+    const { edit: e, outcome } = items[n];
+    const sym = e.order.symbol;
+    if (readError !== null && !lastSeen.has(n)) {
+      result[n] = { outcome: no(sym, `Not changed: Webull took the ${sym} change but couldn't be read back to confirm it. Check that stop in the app.`, `${outcome.detail}; read back failed: ${readError}`), recreated: null };
+      continue;
+    }
+    const seen = lastSeen.get(n);
+    if (seen === undefined || !WORKING_STATUSES.has(seen.status)) {
+      result[n] = { outcome: no(sym, `Not changed: the ${sym} stop left the open orders before its change showed. Check it in the app.`, `${outcome.detail}; no longer open`), recreated: null };
+      continue;
+    }
+    try {
+      result[n] = await recreateStop(ctx, e, outcome.detail, seen);
+    } catch (err) {
+      result[n] = { outcome: no(sym, `Not changed: Webull didn't apply the ${sym} change, and replacing the stop failed. Check it in the app.`, `${outcome.detail}; recreate failed: ${errorText(err)}`), recreated: null };
+    }
+  }
+  return result;
+}
+
+/**
+ * The fallback for a dropped change: cancel the stop, wait for Webull to say
+ * it is cancelled, then place a new one at the new price. Places nothing until
+ * the cancel is confirmed, so two sell orders never cover the same shares; a
+ * stop that fills meanwhile is reported, not replaced.
+ */
+async function recreateStop(ctx: OrderContext, e: StopEdit, sent: string, seen: WebullOrder): Promise<SettledStop> {
+  const fail = (message: string, detail: string): SettledStop => ({ outcome: no(e.order.symbol, message, detail), recreated: null });
+  const sym = e.order.symbol;
+  const target = e.order.clientOrderId!;
+  const stopLimit = e.order.orderType === "STOP_LOSS_LIMIT";
+  const limit = stopLimit ? (e.limit ?? e.order.limitPrice) : null;
+  if (stopLimit && (limit === null || limit > e.stop)) {
+    return fail(`Not changed: Webull didn't apply the ${sym} change, and that stop-limit can't be placed again as it is. Change it in the app.`, `${sent}; dropped, stop-limit not recreated`);
+  }
+  const was = `dropped (Webull still has stop ${seen.stopPrice ?? "?"} for ${seen.totalQuantity - seen.filledQuantity})`;
+  await ctx.client.cancelOrder(e.account.id, target);
+  let status: string | null = null;
+  for (let attempt = 0; attempt < STOP_CONFIRM_TRIES; attempt++) {
+    await ctx.sleep(STOP_CONFIRM_POLL_MS);
+    const legs = await ctx.client.orderDetail(e.account.id, target).catch(() => []);
+    status = legs[0]?.status ?? null;
+    if (status !== null && !WORKING_STATUSES.has(status)) break;
+  }
+  if (status === "FILLED") {
+    return fail(`Not changed: the ${sym} stop filled before it could be replaced.`, `${sent}; ${was}; filled while cancelling`);
+  }
+  if (status !== "CANCELLED") {
+    return fail(`Not changed: Webull didn't apply the ${sym} change, and hasn't confirmed cancelling the old stop. Check it in the app.`, `${sent}; ${was}; cancel sent, status ${status ?? "unknown"}`);
+  }
+  const tif = seen.timeInForce === "DAY" ? "DAY" : "GTC";
+  const order = newOrder(clientOrderId(e.seed, `restop:${target}`), sym, "SELL", stopLimit ? "STOP_LOSS_LIMIT" : "STOP_LOSS", e.quantity, { stop: e.stop, ...(limit !== null ? { limit } : {}) }, tif, "CORE");
+  try {
+    const { placed, already } = await placeOnce(ctx, e.account, [order]);
+    return { outcome: ok(sym, `Changed the ${sym} stop.`, `${sent}; ${was}; cancelled ${target}; ${sentText([order], placed, already)}`), recreated: order.client_order_id };
+  } catch (err) {
+    return fail(
+      `Not changed: Webull didn't apply the ${sym} change, so the old stop was cancelled, but the new one was refused. ${sym} has no stop now: set one in the app.`,
+      `${sent}; ${was}; cancelled ${target}; placing ${describe(order)} failed: ${errorText(err)}`
+    );
+  }
+}
+
+/**
+ * Validates and sends one order's replace. A stop's change comes back as an
+ * edit still to confirm (settleStopEdits); anything else, or a refusal, is
+ * final as returned.
+ */
+async function sendReplace(op: Op, ctx: OrderContext, account: Account, symbol: string | null): Promise<{ outcome: OrderOutcome; edit: StopEdit | null }> {
+  const final = (outcome: OrderOutcome) => ({ outcome, edit: null });
   const target = stringField(op.target, "clientOrderId")?.trim() ?? "";
   const order = account.open.find((o) => o.clientOrderId === target);
   const name = symbol ?? order?.symbol ?? null;
   if (order === undefined) {
-    return no(name, "Not changed: that order isn't open any more (filled, cancelled, or placed without a client id).");
+    return final(no(name, "Not changed: that order isn't open any more (filled, cancelled, or placed without a client id)."));
   }
   const stopOp = op.type === "stop.replace";
   const isStop = order.side === "SELL" && ["STOP_LOSS", "STOP_LOSS_LIMIT"].includes(order.orderType);
   if (stopOp !== isStop || order.orderType === "TRAILING_STOP_LOSS") {
-    return no(order.symbol, stopOp ? "Not changed: that order isn't a sell stop." : "Not changed: use stop.replace for a stop order.");
+    return final(no(order.symbol, stopOp ? "Not changed: that order isn't a sell stop." : "Not changed: use stop.replace for a stop order."));
   }
   // The guard: the order still looks the way the page showed it.
   const expectQty = numField(op.expect, "quantity");
@@ -422,25 +567,25 @@ async function replace(op: Op, ctx: OrderContext, account: Account, symbol: stri
   const remaining = order.totalQuantity - order.filledQuantity;
   const shown = stopOp ? order.stopPrice : order.limitPrice;
   if (expectQty === null || Math.abs(expectQty - remaining) > 1e-9 || expectPrice === null || shown === null || Math.abs(expectPrice - shown) > 1e-9) {
-    return no(order.symbol, `Not changed: that ${order.symbol} order changed since the page loaded.`);
+    return final(no(order.symbol, `Not changed: that ${order.symbol} order changed since the page loaded.`));
   }
   const quantity = numField(op.params, "quantity") ?? remaining;
   const newStop = numField(op.params, "stopPrice");
   const newLimit = numField(op.params, "limitPrice");
   if (!wholeShares(quantity)) {
-    return no(order.symbol, "Not changed: orders here are for whole shares, 1 or more.");
+    return final(no(order.symbol, "Not changed: orders here are for whole shares, 1 or more."));
   }
   if (order.side === "SELL" && quantity > sellable(account, order.symbol, order.clientOrderId ?? undefined)) {
-    return no(order.symbol, `Not changed: that is more ${order.symbol} shares than are held and not in another sell order.`);
+    return final(no(order.symbol, `Not changed: that is more ${order.symbol} shares than are held and not in another sell order.`));
   }
   const position = held(account, order.symbol);
   const last = position?.lastPrice ?? (await ctx.quote(order.symbol));
   if (isStop && newStop !== null && last !== null && tick(newStop) >= last) {
-    return no(order.symbol, `Not changed: a sell stop must stay under ${order.symbol}'s last price.`);
+    return final(no(order.symbol, `Not changed: a sell stop must stay under ${order.symbol}'s last price.`));
   }
   if (!isStop && newLimit !== null) {
     const bad = fatFinger(order.side === "BUY" ? "BUY" : "SELL", tick(newLimit), last);
-    if (bad !== null) return no(order.symbol, bad);
+    if (bad !== null) return final(no(order.symbol, bad));
   }
   const change: OrderChange = {
     client_order_id: target,
@@ -449,7 +594,12 @@ async function replace(op: Op, ctx: OrderContext, account: Account, symbol: stri
     ...(newLimit !== null ? { limit_price: px(newLimit) } : {}),
   };
   const placed = await ctx.client.replaceOrder(account.id, change);
-  return ok(order.symbol, `Changed the ${order.symbol} order.`, `replaced ${target}: ${JSON.stringify(change)} -> order ${placed.orderId ?? order.orderId}`);
+  const outcome = ok(order.symbol, `Changed the ${order.symbol} order.`, `replaced ${target}: ${JSON.stringify(change)} -> order ${placed.orderId ?? order.orderId}`);
+  if (!isStop) {
+    return final(outcome);
+  }
+  const limit = newLimit !== null ? tick(newLimit) : null;
+  return { outcome, edit: { account, order, quantity, stop: newStop !== null ? tick(newStop) : order.stopPrice!, limit, seed: op.id } };
 }
 
 /** The most stop changes one `stops.update` takes, well inside the Lambda's 16 KB body limit. */
@@ -499,9 +649,8 @@ async function updateStops(op: Op, ctx: OrderContext): Promise<OrderOutcome> {
   if (typeof changes === "string") return no(null, changes);
   const store = loadHoldingsStore(ctx.holdingsFile);
   const accounts = new Map<string, Promise<Account>>();
-  const moved: string[] = [];
-  const refused: string[] = [];
-  const details: string[] = [];
+  const outcomes: OrderOutcome[] = [];
+  const toConfirm: { edit: StopEdit; outcome: OrderOutcome; at: number }[] = [];
   for (const c of changes) {
     const accountId = ctx.accountIds.get(c.account);
     let outcome: OrderOutcome;
@@ -518,18 +667,36 @@ async function updateStops(op: Op, ctx: OrderContext): Promise<OrderOutcome> {
           expect: c.expect,
           params: { stopPrice: c.stopPrice },
         };
-        outcome = await replace(sub, ctx, account, c.symbol);
+        const sent = await sendReplace(sub, ctx, account, c.symbol);
+        outcome = sent.outcome;
+        // Every replace goes out first; they are read back together below, so a
+        // long update waits once for Webull rather than once per stop.
+        if (sent.edit !== null) toConfirm.push({ edit: sent.edit, outcome, at: outcomes.length });
       } catch (err) {
         const refusedByWebull = err instanceof WebullError && err.status !== 0 && err.status !== 429 && err.status < 500;
         outcome = no(c.symbol, refusedByWebull ? "Not changed: Webull refused it." : "Not changed: Webull couldn't be reached. Try it again.", err instanceof Error ? err.message : String(err));
         // A failed read stays failed for the rest of this account's changes.
       }
     }
+    outcomes.push(outcome);
+  }
+  const recreated: string[] = [];
+  const settled = await settleStopEdits(ctx, toConfirm);
+  settled.forEach((s, n) => {
+    outcomes[toConfirm[n].at] = s.outcome;
+    if (s.recreated !== null) recreated.push(s.outcome.symbol ?? "");
+  });
+  const moved: string[] = [];
+  const refused: string[] = [];
+  const details: string[] = [];
+  changes.forEach((c, n) => {
+    const outcome = outcomes[n];
     (outcome.ok ? moved : refused).push(outcome.ok ? c.symbol : `${c.symbol} (${outcome.message.replace(/^Not changed: /, "").replace(/\.$/, "")})`);
     details.push(`${c.account} ${c.symbol}: ${outcome.detail}`);
-  }
+  });
   const parts = [
     moved.length > 0 ? `Moved ${moved.length === 1 ? "the stop" : "the stops"}: ${moved.join(", ")}.` : "No stops were moved.",
+    recreated.length > 0 ? `Webull didn't apply the change to ${recreated.join(", ")}, so ${recreated.length === 1 ? "that stop was" : "those stops were"} cancelled and placed again.` : "",
     refused.length > 0 ? `Not moved: ${refused.join("; ")}.` : "",
   ].filter(Boolean);
   const message = parts.join(" ");
@@ -825,6 +992,11 @@ export async function settleFollowUps(ctx: OrderContext): Promise<FollowUpOutcom
         const result = await applyFollowUp(ctx, f, accountId, store, filled);
         out.push({ ...say(result.ok, result.message, result.detail) });
         next = result.next;
+        if (!result.ok && next !== null) {
+          // A stop change that didn't land: kept for the next pass, even once the buy is done.
+          keep.push(next);
+          continue;
+        }
       }
       if (next !== null && WORKING_STATUSES.has(buyLeg.status)) {
         keep.push(next);
@@ -873,10 +1045,21 @@ async function applyFollowUp(
   }
   const next = { ...f, covered: filled };
   if (target !== null) {
+    const order = account.open.find((o) => o.clientOrderId === target)!;
     const change: OrderChange = { client_order_id: target, quantity: String(quantity), stop_price: px(f.stopPrice) };
     await ctx.client.replaceOrder(account.id, change);
     const moved = target === f.replaceClientOrderId;
-    return { ok: true, message: moved ? `Moved the ${f.symbol} stop to cover the whole position.` : `Grew the ${f.symbol} stop with the buy's fills.`, detail: `replaced ${target}: ${JSON.stringify(change)}`, next };
+    const sent = ok(f.symbol, moved ? `Moved the ${f.symbol} stop to cover the whole position.` : `Grew the ${f.symbol} stop with the buy's fills.`, `replaced ${target}: ${JSON.stringify(change)}`);
+    const edit: StopEdit = { account, order, quantity, stop: tick(f.stopPrice), limit: null, seed: `${f.id}:${filled}` };
+    const [settled] = await settleStopEdits(ctx, [{ edit, outcome: sent }]);
+    if (!settled.outcome.ok) {
+      // Not covered yet: the next pass tries again. Except with the old stop
+      // cancelled and the new one refused: the message says to set one by hand,
+      // and a retry would find this follow-up's own stop id already used.
+      const gone = settled.outcome.message.includes("has no stop now");
+      return { ok: false, message: settled.outcome.message, detail: settled.outcome.detail, next: gone ? null : f };
+    }
+    return { ok: true, message: sent.message, detail: settled.outcome.detail, next: settled.recreated !== null ? { ...next, stopClientOrderId: settled.recreated } : next };
   }
   const order = newOrder(clientOrderId(f.id, "stop"), f.symbol, "SELL", "STOP_LOSS", quantity, { stop: f.stopPrice }, "GTC", "CORE");
   const { placed, already } = await placeOnce(ctx, account, [order]);

@@ -285,6 +285,14 @@ same checks on the machine before anything reaches Webull.
      its own `stop.replace` would be (still open, still as the page showed it, under
      the last price), so one stale stop is refused alone and the rest still move; the
      result names each.
+   - **A moved stop is read back before it counts as moved.** Webull sometimes
+     accepts a change to a stop and doesn't apply it (its own app says "invalid
+     parameter" for the same thing). After a Move or Update stops, each stop is read
+     back for a few seconds. One still at its old price is cancelled and, once Webull
+     confirms the cancel, placed again at the new price, as you would by hand; the
+     result says which stops went that way. Nothing new is placed until the cancel is
+     confirmed, a stop that fills meanwhile is reported rather than replaced, and if
+     the new stop is refused the result says plainly that the position has no stop.
    - **Sells and buys**: limit orders only, never market; a limit more than 20%
      the wrong side of the last price is refused as a likely typo.
    - **Buys**: Webull previews the cost, which must be under `ORDERS_MAX_VALUE`

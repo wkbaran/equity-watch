@@ -1394,6 +1394,33 @@ order was sent.
   - **The arithmetic is shown unrounded, the stop rounded** (`trailFor` returns
     `raw` beside the floored `suggested`). The two disagreeing by a few cents is
     the point, not a bug.
+- **A replace that Webull answers with success may not have happened** (found
+  2026-11-27). `POST /trading/orders/replace` returned an order id for all 33 stops
+  in one update, and 21 still had their old price when read back minutes later. The
+  log said "Moved" for all of them, because nothing read the stops back. Webull's
+  own app shows the same failure as "invalid parameter", and the user's workaround
+  there is to delete the stop and make a new one. `settleStopEdits` now reads every
+  replaced stop back (`STOP_CONFIRM_TRIES` reads, a second apart) and hands the
+  ones that didn't change to `recreateStop`: cancel, wait for `CANCELLED`, place
+  anew (the user's choice over only reporting "not moved"). Things that look
+  simplifiable and aren't:
+  - **`stops.update` sends every replace first and confirms them together.** One
+    `openOrders` read per account covers every stop. Confirming each in turn could
+    run past the orders queue's 300 s visibility timeout with 60 stops.
+  - **Nothing is placed until the cancel reads `CANCELLED`.** A cancel that isn't
+    confirmed, or a stop that reads `FILLED`, is reported and nothing is placed: two
+    sell orders on the same shares, or a stop on shares already sold, are worse
+    than a stop left at its old price.
+  - **When the read-back fails, nothing is cancelled.** The stop may well have moved.
+  - **The new client id stays off `OrderOutcome`** (`SettledStop.recreated`),
+    because `handleMessage` spreads the outcome into the published op log.
+  - **The new stop's client id is seeded from the old one** (`restop:<old id>`), so
+    a redelivered op finds it through `placeOnce` rather than placing two.
+  - Nothing is known about *why* Webull drops a change. The dropped and applied
+    stops looked identical in every field the API returns (same status, `CORE`,
+    `GTC`), with no pattern in symbol, account or direction. Today's early close
+    turned out to be a red herring: the user sees the same refusals in the app at
+    any hour.
 - **Suggested stops are rounded down to the nickel** (`stopFloor`, the user's
   rule, 2026-11-05), inside `trailFor`, so every suggestion on the page agrees.
   It floors with an epsilon rather than rounding to cents first: 3.349 is 3.30,
