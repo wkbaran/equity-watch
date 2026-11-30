@@ -553,7 +553,7 @@
       h("button", { "aria-label": "Dismiss", text: "×", onclick: () => el.remove() })
     );
     $("toasts").append(el);
-    setTimeout(() => el.remove(), ok ? 15_000 : 60_000);
+    setTimeout(() => el.remove(), ok ? 7_500 : 30_000);
   }
 
   // What the last submitOp did, for callers that need the reason and not just
@@ -5478,7 +5478,7 @@
       h("button", { "aria-label": "Dismiss", text: "×", onclick: () => el.remove() })
     );
     $("toasts").append(el);
-    setTimeout(() => el.remove(), 15_000);
+    setTimeout(() => el.remove(), 7_500);
   }
 
   function announce(fresh) {
