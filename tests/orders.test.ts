@@ -6,7 +6,7 @@ import type { HoldingsStore } from "../src/holdings/models.js";
 import { saveHoldingsStore } from "../src/holdings/store.js";
 import { parseOp, type Op } from "../src/ops/apply.js";
 import { loadOrdersState, ordersConfig, type OrdersConfig } from "../src/orders/config.js";
-import { applyOrderOp, clientOrderId, inExtendedHours, inRegularSession, settleFollowUps, type OrderClient, type OrderContext } from "../src/orders/execute.js";
+import { applyOrderOp, clientOrderId, inExtendedHours, MAX_STOP_UPDATES, inRegularSession, settleFollowUps, type OrderClient, type OrderContext } from "../src/orders/execute.js";
 import { base32Decode, base32Encode, stepOf, totpAt, verifyTotp } from "../src/orders/totp.js";
 import { SchwabAuthError } from "../src/providers/schwab.js";
 import { handleMessage, type WatchContext } from "../src/orders/watch.js";
@@ -418,6 +418,33 @@ describe("stops", () => {
     expect(await applyOrderOp(op("stops.update", {}, { changes: [change, change] }), ctx)).toMatchObject({ ok: false, message: expect.stringContaining("twice") });
     expect(await applyOrderOp(op("stops.update", {}, { changes: [{ ...change, expect: undefined }] }, undefined, totpAt(SECRET, stepOf(NOW) + 1)), ctx)).toMatchObject({ ok: false });
     expect(client.replaced).toEqual([]);
+  });
+
+  it("takes up to MAX_STOP_UPDATES stops in one update, which still fits the Lambda's body limit", async () => {
+    const client = fakeClient({ positions: [position("AAA", 10, 50)], cash: 1000 });
+    const ctx = context(client);
+    const changes = (n: number) =>
+      Array.from({ length: n }, (_, i) => ({ account: "margin", symbol: "AAA", clientOrderId: `stop${i}`, expect: { stopPrice: 44, quantity: 10 }, stopPrice: 46 }));
+    const over = await applyOrderOp(op("stops.update", {}, { changes: changes(MAX_STOP_UPDATES + 1) }, undefined, totpAt(SECRET, stepOf(NOW) - 1)), ctx);
+    expect(over).toMatchObject({ ok: false, message: `Not changed: at most ${MAX_STOP_UPDATES} stops go in one update.` });
+    const full = await applyOrderOp(op("stops.update", {}, { changes: changes(MAX_STOP_UPDATES) }), ctx);
+    expect(full.message).not.toContain("at most");
+
+    // The worst case the page could send: long order ids, long symbols, four-digit prices, fractional shares.
+    const worst = Array.from({ length: MAX_STOP_UPDATES }, (_, i) => ({
+      account: "margin",
+      symbol: "BRK/B",
+      clientOrderId: `${i}`.padStart(40, "x"),
+      expect: { stopPrice: 1234.56, quantity: 1234.5678 },
+      stopPrice: 1234.55,
+    }));
+    const body = JSON.stringify({ id: "x".repeat(64), type: "stops.update", target: {}, params: { changes: worst, code: "123456" } });
+    const maxBody = Number(/const MAX_BODY = (\d+);/.exec(readFileSync("infra/cloudformation.yaml", "utf8"))![1]);
+    expect(body.length).toBeLessThan(maxBody);
+
+    // The page refuses past the same number before spending a code.
+    const page = /const MAX_STOP_UPDATES = (\d+);/.exec(readFileSync("web/app.js", "utf8"));
+    expect(Number(page![1])).toBe(MAX_STOP_UPDATES);
   });
 
   it("refuses a stops.update change in an account orders may not use, and needs a fresh code", async () => {

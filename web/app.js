@@ -1757,7 +1757,9 @@
     const tick = async () => {
       syncPending();
       const waiting = pendingOps.filter((p) => isOrderOpType(p.type) && !orderSent(p));
-      if (waiting.length === 0 || Date.now() - started > 5 * 60_000 || !opsToken) {
+      // A long stops.update sends one change per 1.25 s, then reads back and may recreate each: 300 can take well over 5 min.
+      const patience = waiting.some((p) => p.type === "stops.update") ? 20 * 60_000 : 5 * 60_000;
+      if (waiting.length === 0 || Date.now() - started > patience || !opsToken) {
         orderWatch = null;
         return;
       }
@@ -2159,6 +2161,10 @@
           const chosen = lines.filter((l) => l.check.checked);
           const wrong = chosen.find((l) => l.read().bad !== null);
           if (chosen.length === 0) return (error.textContent = "Tick at least one stop.");
+          // The worker's cap, checked here so an over-long update doesn't spend the code.
+          if (chosen.length > MAX_STOP_UPDATES) {
+            return (error.textContent = `At most ${MAX_STOP_UPDATES} stops go in one update. Untick ${chosen.length - MAX_STOP_UPDATES} and send the rest after.`);
+          }
           if (wrong) {
             wrong.price.focus();
             return (error.textContent = `${wrong.u.stop.symbol}: ${wrong.read().bad}`);
@@ -4190,6 +4196,8 @@
   const STAGNANT_MIN_DAYS = 30;
   const STAGNANT_MAX_PROFIT_PCT = 2;
   const STOP_ATR_MULTIPLE = 2;
+  /** The most stops one stops.update takes. Keep in step with MAX_STOP_UPDATES in src/orders/execute.ts (a test diffs them). */
+  const MAX_STOP_UPDATES = 300;
   const STOP_ATR_BAND = 0.1;
   /**
    * Stops are set on a nickel, rounded down (the user's rule, 2026-11-05):

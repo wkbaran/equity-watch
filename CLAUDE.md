@@ -1414,6 +1414,15 @@ order was sent.
   - **`stops.update` sends every replace first and confirms them together.** One
     `openOrders` read per account covers every stop. Confirming each in turn could
     run past the orders queue's 300 s visibility timeout with 60 stops.
+  - **One update takes up to 300 stops** (`MAX_STOP_UPDATES`, in `execute.ts` and
+    `app.js`). It was 60 until 2026-12-03, when 69 stops needed moving. The cap is
+    there only for the Lambda's `MAX_BODY` (raised to 64 KB at the same time;
+    changing it needs a stack deploy). The page checks the cap before sending, so
+    an over-long update doesn't spend the code. Don't split an update into
+    several requests: each would need its own code. A long update can run past
+    the 300 s visibility timeout. That's safe because the watcher handles one
+    message at a time and the op log marks the redelivery a duplicate. The page
+    waits 20 minutes for a `stops.update` result, against 5 for other orders.
   - **Nothing is placed until the cancel reads `CANCELLED`.** A cancel that isn't
     confirmed, or a stop that reads `FILLED`, is reported and nothing is placed: two
     sell orders on the same shares, or a stop on shares already sold, are worse

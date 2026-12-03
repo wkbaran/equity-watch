@@ -269,7 +269,7 @@ Resources:
           const sqs = new SQSClient({});
           const TOKEN = process.env.OPS_TOKEN || "";
           const ID = /^[A-Za-z0-9-]{8,64}$/;
-          const MAX_BODY = 16384;
+          const MAX_BODY = 65536;
           const reply = (statusCode, body) => ({
             statusCode,
             headers: { "content-type": "application/json", "cache-control": "no-store" },

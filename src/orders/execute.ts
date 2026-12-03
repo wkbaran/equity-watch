@@ -620,8 +620,15 @@ async function sendReplace(op: Op, ctx: OrderContext, account: Account, symbol: 
   return { outcome, edit: { account, order, quantity, stop: newStop !== null ? tick(newStop) : order.stopPrice!, limit, seed: op.id } };
 }
 
-/** The most stop changes one `stops.update` takes, well inside the Lambda's 16 KB body limit. */
-export const MAX_STOP_UPDATES = 60;
+/**
+ * The most stop changes one `stops.update` takes. A change is at most ~170
+ * bytes as JSON (a 40-character order id, five-letter symbol, four-digit
+ * prices), so 300 stay inside the Lambda's 64 KB body limit (`MAX_BODY` in
+ * infra/cloudformation.yaml) with room for the envelope. `web/app.js` holds the
+ * same number as `MAX_STOP_UPDATES`, so the page refuses before spending a code.
+ * Raise both limits together; a test checks the worst case still fits.
+ */
+export const MAX_STOP_UPDATES = 300;
 
 interface StopChange {
   account: string;
