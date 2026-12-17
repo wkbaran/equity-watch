@@ -939,6 +939,14 @@ because the first failure of this kind (2026-09-19) looked like nothing at all:
   fetched access token; a working API call within 30 minutes of a login proves
   nothing. So: never run `schwab-login` on the dev machine while nuc1 matters.
   Try things from the container (`docker compose ... run --rm cli ...`) instead.
+- **A long-running process must re-read the token file, never trust its copy.**
+  On 2026-12-17 the order watcher, up 13 days, still held the refresh token a
+  Monday `schwab-login` had replaced: every scheduled check worked, the watcher's
+  renewal was refused, Sell BIL to cover was refused as "login expired", and it
+  wrote the expired marker over a healthy login (a false banner one publish
+  later). `SchwabAuth.getAccessToken` now reloads the file on every call, and a
+  refused refresh marks the login expired only if the file still holds the token
+  that was refused. Don't cache the state "for speed"; the file is 300 bytes.
 - **Exit code 3 means "the login expired", everywhere.** `SchwabAuthError`
   carries an `expired` flag and the CLI's top-level handler maps it to
   `EXIT_SCHWAB_LOGIN_EXPIRED`. A missing token file counts too: same remedy.

@@ -111,6 +111,29 @@ export class SchwabAuth {
     return JSON.parse(readFileSync(this.tokenPath, "utf-8")) as TokenState;
   }
 
+  /**
+   * Adopts whatever the token file holds now. The file, not this object, is the
+   * truth: the order watcher keeps one SchwabAuth for weeks, and a
+   * `schwab-login` (or another process's refresh) rewrites the file under it.
+   * Without this the watcher renewed with the refresh token the last login had
+   * replaced, was refused, and marked a healthy login expired (2026-12-17).
+   * A missing or half-written file keeps what is in memory.
+   */
+  private reloadTokenState(): void {
+    try {
+      const fresh = this.loadTokenState();
+      if (fresh) {
+        this.state = fresh;
+      }
+    } catch {
+      /* another process is mid-write; the next call reads it */
+    }
+  }
+
+  private accessTokenDue(): boolean {
+    return this.state !== null && Date.now() / 1000 >= this.state.accessTokenExpiresAt - ACCESS_TOKEN_SAFETY_MARGIN_SECONDS;
+  }
+
   private saveTokenState(): void {
     if (!this.state) {
       return;
@@ -181,6 +204,7 @@ export class SchwabAuth {
     }
 
     const obtainedAt = Date.now() / 1000;
+    const used = this.state.refreshToken;
     const response = await fetch(TOKEN_URL, {
       method: "POST",
       headers: {
@@ -189,13 +213,22 @@ export class SchwabAuth {
       },
       body: new URLSearchParams({
         grant_type: "refresh_token",
-        refresh_token: this.state.refreshToken,
+        refresh_token: used,
       }),
     });
     if (!response.ok) {
       const body = await response.text();
       const expired = isExpiredRefreshToken(response.status, body);
       if (expired) {
+        // A login may have landed between reading the file and this refusal.
+        // Only the refresh token the file holds now can say the login expired.
+        this.reloadTokenState();
+        if (this.state.refreshToken !== used) {
+          if (this.accessTokenDue()) {
+            await this.refresh();
+          }
+          return;
+        }
         // Leave a marker for the rest of the run: the dashboard publish is a
         // separate process and would otherwise have no way to say why the
         // check stopped producing news (src/providers/authState.ts).
@@ -214,13 +247,14 @@ export class SchwabAuth {
   }
 
   async getAccessToken(): Promise<string> {
+    this.reloadTokenState();
     if (!this.state) {
       throw new SchwabAuthError(
         "No cached Schwab tokens found. Run `equity-watch schwab-login` first.",
         { expired: true }
       );
     }
-    if (Date.now() / 1000 >= this.state.accessTokenExpiresAt - ACCESS_TOKEN_SAFETY_MARGIN_SECONDS) {
+    if (this.accessTokenDue()) {
       await this.refresh();
     }
     return this.state.accessToken;
