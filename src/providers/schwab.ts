@@ -288,6 +288,8 @@ interface QuoteResponse {
       tradeTime?: number;
     };
     regular?: { regularMarketLastPrice?: number };
+    /** `exchangeName` is the primary listing ("Nasdaq", "NYSE", "NYSE Arca"). */
+    reference?: { exchange?: string; exchangeName?: string };
   };
 }
 
@@ -326,6 +328,12 @@ export interface Quote {
    * hint. `alert revisit rules` judges on it.
    */
   regularPrice?: number;
+  /**
+   * The primary listing as Schwab names it ("Nasdaq", "NYSE", "NYSE Arca").
+   * Current where the FMP profile cache is not: it is what keeps chart links
+   * pointing at a symbol that changed exchange (src/profiles/listings.ts).
+   */
+  listing?: string;
 }
 
 function candlesToBars(candles: Candle[]): PriceBar[] {
@@ -490,6 +498,7 @@ export class SchwabProvider implements PriceDataProvider {
           ...(lastMICId !== undefined ? { lastVenue: lastMICId } : {}),
           ...(tradeTime !== undefined ? { tradeTime } : {}),
           ...(data.regular?.regularMarketLastPrice !== undefined ? { regularPrice: data.regular.regularMarketLastPrice } : {}),
+          ...(data.reference?.exchangeName ? { listing: data.reference.exchangeName } : {}),
         });
       }
     }

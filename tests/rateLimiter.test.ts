@@ -105,3 +105,22 @@ describe("SchwabProvider.getQuotes parsing", () => {
     expect(quotes.get("ADC")?.regularPrice).toBeUndefined();
   });
 });
+
+describe("SchwabProvider.getQuotes listing", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("keeps the primary listing from the reference block", async () => {
+    const { SchwabProvider } = await import("../src/providers/schwab.js");
+    const provider = Object.create(SchwabProvider.prototype) as InstanceType<typeof SchwabProvider>;
+    Object.assign(provider, { rateLimiter: { acquire: async () => {} }, auth: { getAccessToken: async () => "t" } });
+    // As Schwab answered on 2026-12-18; LUMN had moved from NYSE.
+    const body = {
+      LUMN: { quote: { lastPrice: 8, totalVolume: 1 }, reference: { exchange: "Q", exchangeName: "Nasdaq" } },
+      ADC: { quote: { lastPrice: 67, totalVolume: 1 } },
+    };
+    vi.stubGlobal("fetch", async () => new Response(JSON.stringify(body)));
+    const quotes = await provider.getQuotes(["LUMN", "ADC"]);
+    expect(quotes.get("LUMN")?.listing).toBe("Nasdaq");
+    expect(quotes.get("ADC")?.listing).toBeUndefined();
+  });
+});

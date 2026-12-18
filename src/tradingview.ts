@@ -21,8 +21,9 @@ export function mapExchange(exchange: string | null | undefined): string | null 
     return "NASDAQ";
   }
   // FMP reports NYSE Arca listings (BIL, VFH, KRE) as AMEX, which is also the
-  // prefix TradingView gives them, so this isn't a mismatch.
-  if (e.includes("AMEX") || e.includes("AMERICAN")) {
+  // prefix TradingView gives them, so this isn't a mismatch. Schwab names them
+  // "NYSE Arca", which must land here before the NYSE check below.
+  if (e.includes("AMEX") || e.includes("AMERICAN") || e.includes("ARCA")) {
     return "AMEX";
   }
   if (e.startsWith("NYSE")) {

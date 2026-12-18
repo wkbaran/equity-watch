@@ -1730,6 +1730,15 @@ search (checked 2026-09-13) puts Pakistan Petroleum (PSX) above PPL Corp
 using uniquetrades-congress's mapping. FMP calls NYSE Arca ETFs (BIL, VFH, KRE)
 `AMEX`, which is also TradingView's prefix for them, so that isn't a bug.
 
+**Schwab's listing overrides the profile's exchange** (2026-12-18,
+`src/profiles/listings.ts`). The profile cache never expires, so GM, HLT and LUMN
+kept `NYSE` there after moving to Nasdaq, and their charts opened under the wrong
+prefix. Every Schwab quote carries `reference.exchangeName` at no extra request;
+`alert check` and `dashboard` record it in `.cache/profiles/_listings.json`, and
+`knownExchanges` lays it over the profiles. Schwab says "NYSE Arca" where FMP says
+`AMEX`, which is why `mapExchange` checks `ARCA` before its NYSE branch. Use
+`knownExchanges`, not `exchangesFromProfiles`, for any new chart link.
+
 Profiles cached before 2026-09-13 have no `exchange` key. `profileNeedsFetch`
 treats those as missing, so the next `profile fetch --all-known` refetches
 them (a `null` exchange means FMP had none, and is not refetched). Until then

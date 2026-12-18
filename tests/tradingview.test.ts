@@ -11,6 +11,17 @@ describe("mapExchange", () => {
     expect(mapExchange("OTC")).toBe("OTC");
   });
 
+  // Schwab's `reference.exchangeName` values, as seen on 2026-12-18.
+  it("maps Schwab's listing names too, NYSE Arca to AMEX rather than NYSE", () => {
+    expect(mapExchange("Nasdaq")).toBe("NASDAQ");
+    expect(mapExchange("NYSE")).toBe("NYSE");
+    expect(mapExchange("NYSE Arca")).toBe("AMEX");
+    expect(mapExchange("NYSE American")).toBe("AMEX");
+    expect(mapExchange("OTC Markets")).toBe("OTC");
+    expect(mapExchange("CBOE")).toBe("CBOE");
+    expect(mapExchange("Texas Stock Exchange")).toBeNull();
+  });
+
   it("returns null for anything it doesn't recognise", () => {
     expect(mapExchange("PSX")).toBeNull();
     expect(mapExchange("")).toBeNull();

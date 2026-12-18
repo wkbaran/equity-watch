@@ -112,7 +112,7 @@ import type { PriceDataProvider } from "./providers/types.js";
 import { WEBULL_HISTORY_START, WebullAuthError, WebullClient, WebullError, type WebullEnvironment } from "./providers/webull.js";
 import { DailyBudget } from "./profiles/budget.js";
 import { companyInfoFromProfiles, loadCachedProfile, listCachedProfiles, profileNeedsFetch, saveCachedProfile } from "./profiles/store.js";
-import { exchangesFromProfiles } from "./tradingview.js";
+import { knownExchanges, recordListings } from "./profiles/listings.js";
 import { checkSpreadStops } from "./spreads/spreadCheck.js";
 import {
   bookOf,
@@ -512,6 +512,18 @@ function buildMarketData(opts: CommonOpts): MarketData {
     getIntradayBars: (symbol, daysBack) => provider.getIntradayBars(symbol, daysBack),
     getDailyBars: (symbol, start, end) => provider.getDailyBars(symbol, start, end),
     getExtendedBars: (symbol, start, end) => provider.getExtendedBars(symbol, start, end),
+  };
+}
+
+/** Records each quote's listing as it passes, so chart prefixes follow a symbol that changes exchange. */
+function recordingListings(market: MarketData, profileCacheDir: string): MarketData {
+  return {
+    ...market,
+    getQuotes: async (symbols) => {
+      const quotes = await market.getQuotes(symbols);
+      recordListings(profileCacheDir, quotes);
+      return quotes;
+    },
   };
 }
 
@@ -1244,7 +1256,7 @@ async function cmdAlertCheck(opts: AlertCheckOpts): Promise<void> {
   const alerts = loadAlerts(opts.alertsFile);
   const config = loadTuningConfig(opts.config);
   const ignored = ignoredSymbols(config);
-  const market = buildMarketData(opts);
+  const market = recordingListings(buildMarketData(opts), opts.profileCacheDir);
   // The whole queue, not just open entries: a fire's window and a new fire's
   // place in the queue are both judged against what came before.
   const stored = loadRevisits(opts.revisitsFile);
@@ -1259,7 +1271,7 @@ async function cmdAlertCheck(opts: AlertCheckOpts): Promise<void> {
     {
       existingRevisits: stored,
       reversionWindowDays: (symbol) => reversionWindowFor(symbol, config),
-      exchanges: exchangesFromProfiles(listCachedProfiles(opts.profileCacheDir)),
+      exchanges: knownExchanges(opts.profileCacheDir, listCachedProfiles(opts.profileCacheDir)),
     }
   );
   for (const warning of warnings) {
@@ -1292,7 +1304,7 @@ async function cmdAlertCheck(opts: AlertCheckOpts): Promise<void> {
   );
   if (triggered.length > 0) {
     const outPath = defaultReportPath("alert_triggers", new Date());
-    writeAlertTriggerReport(triggered, outPath, exchangesFromProfiles(listCachedProfiles(opts.profileCacheDir)));
+    writeAlertTriggerReport(triggered, outPath, knownExchanges(opts.profileCacheDir, listCachedProfiles(opts.profileCacheDir)));
     console.log(`Wrote ${triggered.length} triggered alert(s) to ${outPath}`);
     const open = listRevisits(opts.revisitsFile).filter((e) => e.followUpOf === undefined).length;
     console.log(`Queue is now ${open} open — 'alert revisit list' to review.`);
@@ -1784,7 +1796,7 @@ async function cmdHoldingsCheck(opts: HoldingsCommonOpts & { config: string; pro
   );
   if (triggered.length > 0) {
     const outPath = defaultReportPath("holdings_alerts", new Date());
-    writeHoldingsAlertReport(triggered, outPath, exchangesFromProfiles(listCachedProfiles(opts.profileCacheDir)));
+    writeHoldingsAlertReport(triggered, outPath, knownExchanges(opts.profileCacheDir, listCachedProfiles(opts.profileCacheDir)));
     console.log(`Wrote ${triggered.length} holdings alert(s) to ${outPath}`);
   }
 }
@@ -2547,7 +2559,7 @@ async function cmdDashboard(opts: DashboardOpts): Promise<void> {
   // Read once: the same cache supplies the chart prefix and the company name.
   const cachedProfiles = listCachedProfiles(opts.profileCacheDir);
   // Chart links need each symbol's exchange; a bare symbol can open a foreign listing.
-  const exchanges = exchangesFromProfiles(cachedProfiles);
+  const exchanges = knownExchanges(opts.profileCacheDir, cachedProfiles);
   const unlisted = new Set(alerts.filter((a) => a.status === "live" && !exchanges.has(a.symbol)).map((a) => a.symbol));
   if (unlisted.size > 0 && !opts.quiet) {
     console.log(`${unlisted.size} symbols have no cached exchange, so their chart links are unprefixed. Run: profile fetch --all-known`);
@@ -2624,6 +2636,9 @@ async function cmdDashboard(opts: DashboardOpts): Promise<void> {
   if (symbols.length > 0) {
     try {
       quotes = await buildMarketData(opts).getQuotes(symbols);
+      // Takes effect at the next build: this one's prefixes were read above, and
+      // the quote-less fingerprint build has to see the same ones.
+      recordListings(opts.profileCacheDir, quotes);
     } catch (err) {
       console.error(`  ! quote fetch failed (${errorText(err)}); rendering without live prices.`);
     }
