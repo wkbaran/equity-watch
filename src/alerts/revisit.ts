@@ -203,6 +203,13 @@ export interface RevisitEntry {
    * the crossing. Absent when both landed in the same check.
    */
   priceMet?: { at: string; price: number };
+  /**
+   * ATR(14) in dollars as of the close before the fire's trading day, for
+   * where a stop placed at the fire would have sat (src/alerts/fireAtr.ts).
+   * Absent until `alert check` has looked it up; null when the symbol had too
+   * little history. Fires only.
+   */
+  atr?: number | null;
   /** Set on fires outside the regular session. See RevisitQuote. */
   quote?: RevisitQuote;
   /**

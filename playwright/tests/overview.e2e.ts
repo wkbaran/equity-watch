@@ -222,6 +222,22 @@ test("a trigger on a symbol that is neither held nor a thread shows neither bloc
   await expect(story(page)).toHaveCount(0);
 });
 
+// ATR is market data, so it shows locked: 55.60 − 2 × 1.50 = 52.60, and 44.10 − 2 × 1.23 = 41.64, floored to 41.60.
+test("a fire says where a 2 ATR stop placed at it would have sat, in its drawer and in its alert's history", async ({ page }) => {
+  await page.goto("/#/trigger/rv0000a2");
+  await expect(kv(page, "Stop at 2 ATR")).toContainText("52.60 (55.60 − 2 × 1.50 = 52.60, rounded down to $0.05)");
+
+  await page.goto("/#/trigger/rv0000m1");
+  await expect(kv(page, "Stop at 2 ATR")).toContainText("No ATR recorded for this fire.");
+
+  await page.goto(`/#/alert/${STATIC.id}`);
+  await expect(page.locator("#drawer-body .fire-stop")).toHaveText(["2 ATR stop 52.60 · ATR 1.50", "2 ATR stop 41.60 · ATR 1.23"]);
+  // The overview's own list carries no stop: it is the alert's history that asks "where would it have stopped".
+  await page.goto("/#/");
+  await expect(page.locator("#triggers .trigger-row").first()).toBeVisible();
+  await expect(page.locator("#triggers .fire-stop")).toHaveCount(0);
+});
+
 // AA has no cached profile in the fixtures, so companyLine is null in both drawers.
 test("a drawer for a symbol with no company profile prints no stray null", async ({ page }) => {
   for (const hash of ["/#/trigger/rv0000a2", "/#/alert/st000001"]) {

@@ -46,6 +46,7 @@ import {
 import { listAlerts, loadAlerts, removeAlert, saveAlerts } from "./alerts/store.js";
 import { queueStopOuts, stopOutEntries } from "./alerts/stopOuts.js";
 import { addLot, addStop, checkHoldings, fillStopAtrs } from "./holdings/engine.js";
+import { fillFireAtrs } from "./alerts/fireAtr.js";
 import { coverCandidates, coverLevel } from "./holdings/cover.js";
 import { applyPendingPurchases, describePendingOutcome, purchaseClosure, purchaseLevel, purchaseTarget } from "./holdings/purchaseAlert.js";
 import { computeBasis, heldSymbolsOf, type HoldingsStore, type Sale } from "./holdings/models.js";
@@ -377,6 +378,31 @@ async function fillStopSaleAtrs(opts: CommonOpts, store: HoldingsStore): Promise
     } catch (err) {
       console.error(`  ! ${symbol}: daily bars failed (${errorText(err)}); its stop sale has no ATR yet.`);
       // An expired login fails every symbol the same way.
+      loginFailed = err instanceof SchwabAuthError;
+      return undefined;
+    }
+  });
+}
+
+/**
+ * ATR(14) on fires that have none (`fillFireAtrs`), as of the close before
+ * each fire's trading day. Best-effort like the stop sales: a failed fetch
+ * leaves the fire for the next check, and an expired login stops the pass.
+ * The request for a past date never changes, so the bar cache serves repeats.
+ */
+async function fillRevisitAtrs(opts: CommonOpts, entries: RevisitEntry[]): Promise<RevisitEntry[]> {
+  if (schwabCredentials(opts) === null) {
+    return [];
+  }
+  const provider = new CachingProvider(schwabProvider(opts), join(".cache", "bars"));
+  let loginFailed = false;
+  return fillFireAtrs(entries, async (symbol, date) => {
+    if (loginFailed) return undefined;
+    try {
+      const atr = averageTrueRange(await dailyBarsBefore(provider, symbol, date));
+      return atr === null ? null : round(atr, 4);
+    } catch (err) {
+      console.error(`  ! ${symbol}: daily bars failed (${errorText(err)}); its fire on ${date} has no ATR yet.`);
       loginFailed = err instanceof SchwabAuthError;
       return undefined;
     }
@@ -1252,9 +1278,12 @@ async function cmdAlertCheck(opts: AlertCheckOpts): Promise<void> {
   for (const line of queue.lines) {
     console.log(line);
   }
+  // Where a stop placed at each fire would have sat: this check's fires first,
+  // then any backlog, a few dozen lookups a run.
+  const withAtr = await fillRevisitAtrs(opts, [...stored, ...revisits]);
   // Follow-ups and the queue rules change stored entries in place, so saving
   // the loaded array carries them.
-  if (revisits.length > 0 || updatedRevisits.length > 0 || queue.created.length > 0 || queue.changed.length > 0) {
+  if (revisits.length > 0 || updatedRevisits.length > 0 || queue.created.length > 0 || queue.changed.length > 0 || withAtr.length > 0) {
     saveRevisits(opts.revisitsFile, [...stored, ...revisits, ...queue.created]);
   }
   console.log(

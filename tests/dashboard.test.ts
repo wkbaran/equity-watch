@@ -170,6 +170,20 @@ describe("recentTriggers", () => {
     const d = base({ revisits: [revisit({ symbol: "BIL" })], ignoredSymbols: new Set(["BIL"]) });
     expect(d.recentTriggers).toEqual([]);
   });
+
+  it("carries a fire's recorded ATR, and none on a stop-out", () => {
+    const d = base({
+      revisits: [
+        revisit({ id: "fire", atr: 1.25 }),
+        revisit({ id: "unrecorded", triggeredAt: "2026-09-11T12:00:00.000Z" }),
+        revisit({ id: "stop", triggeredAt: "2026-09-11T13:00:00.000Z", reason: "stopped", stopped: { saleId: "s1" }, atr: 1.25 }),
+      ],
+    });
+    const byId = Object.fromEntries(d.recentTriggers.map((t) => [t.id, t]));
+    expect(byId.fire.atr).toBe(1.25);
+    expect(byId.unrecorded.atr).toBeNull();
+    expect(byId.stop.atr).toBeNull();
+  });
 });
 
 describe("siteDocument", () => {

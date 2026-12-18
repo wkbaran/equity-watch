@@ -3899,8 +3899,10 @@
   }
 
   // A div rather than an <a>: the ticker inside is its own link, and links can't nest.
-  function triggerRow(t) {
+  function triggerRow(t, { stop = false } = {}) {
     const open = () => (location.hash = triggerHash(t.id));
+    // The alert drawer's history only: where a buy at each fire would have put its stop.
+    const fs = stop ? fireStop(t) : null;
     return h(
       "div",
       {
@@ -3913,10 +3915,42 @@
         },
       },
       h("span", { class: "when", text: when(t.triggeredAt) }),
-      h("span", {}, symbolLink(t.symbol, t.chartUrl), " ", bareHeadline(t), heldTag(t), reversedTag(t, true)),
+      h(
+        "span",
+        {},
+        symbolLink(t.symbol, t.chartUrl),
+        " ",
+        bareHeadline(t),
+        heldTag(t),
+        reversedTag(t, true),
+        fs
+          ? h("div", {
+              class: "note fire-stop",
+              title: fireStopTitle(t, fs),
+              text: `${STOP_ATR_MULTIPLE} ATR stop ${money(fs.stop)} · ATR ${money(fs.atr)}`,
+            })
+          : null
+      ),
       h("span", { class: "status", text: t.status })
     );
   }
+
+  /**
+   * Where a stop placed at a fire would have sat: STOP_ATR_MULTIPLE ATRs under
+   * the trigger price, rounded down to the nickel like every suggested stop.
+   * The ATR is ATR(14) as of the close before the fire (TriggerRow.atr), what
+   * was known then. Null for anything but a fire, or before it is recorded.
+   */
+  function fireStop(t) {
+    if (!(t.atr > 0) || t.triggerPrice == null) return null;
+    const raw = t.triggerPrice - STOP_ATR_MULTIPLE * t.atr;
+    if (!(raw > 0)) return null;
+    return { atr: t.atr, raw, stop: stopFloor(raw), price: t.triggerPrice };
+  }
+
+  const fireStopTitle = (t, fs) =>
+    `A stop ${STOP_ATR_MULTIPLE} ATR under the trigger price: ${money(fs.price)} − ${STOP_ATR_MULTIPLE} × ${money(fs.atr)} = ${money(fs.raw)}, rounded down to $0.05. ` +
+    "ATR(14) as of the close before the fire.";
 
   /** An instant's trading date, "YYYY-MM-DD" on the exchange clock (never UTC, never the machine's zone). */
   const EASTERN_DATE = new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York", year: "numeric", month: "2-digit", day: "2-digit" });
@@ -3971,7 +4005,7 @@
               renderTriggers(rows, windowDays);
             },
           });
-    const list = shown.length ? shown.map(triggerRow) : [h("div", { class: "empty", text: "Nothing has fired in the last two trading days." })];
+    const list = shown.length ? shown.map((t) => triggerRow(t)) : [h("div", { class: "empty", text: "Nothing has fired in the last two trading days." })];
     $("triggers").replaceChildren(...list, ...(toggle ? [toggle] : []));
   }
 
@@ -5052,6 +5086,19 @@
     } else {
       rows.push(kv("Price at trigger", money(t.triggerPrice)));
     }
+    if (t.reason !== "stopped" && t.reason !== "drift") {
+      const fs = fireStop(t);
+      rows.push(
+        fs
+          ? kv(
+              `Stop at ${STOP_ATR_MULTIPLE} ATR`,
+              money(fs.stop),
+              muted(` (${money(fs.price)} − ${STOP_ATR_MULTIPLE} × ${money(fs.atr)} = ${money(fs.raw)}, rounded down to $0.05)`),
+              h("div", { class: "note", text: "Where a stop would have sat on a buy at the trigger price. ATR(14) as of the close before the fire." })
+            )
+          : kv(`Stop at ${STOP_ATR_MULTIPLE} ATR`, muted("No ATR recorded for this fire. A check in market hours looks it up, if the stock has 15 days of history."))
+      );
+    }
     if (t.levelAtTrigger !== null) {
       const vs = t.levelAtTrigger && t.triggerPrice !== null ? muted(` (price ${pct(((t.triggerPrice - t.levelAtTrigger) / t.levelAtTrigger) * 100)})`) : "";
       rows.push(kv(t.ma ? "Average at trigger" : "Level at trigger", money(t.levelAtTrigger), vs));
@@ -5232,7 +5279,7 @@
       h("dl", { class: "kv-list" }, ...rows),
       ...(storyBlock(a.symbol) ?? []),
       h("h3", { class: "drawer-sub", text: "Recent triggers" }),
-      triggers.length ? h("div", { class: "card" }, ...triggers.map(triggerRow)) : h("p", { class: "muted", text: "None in the recent window." }),
+      triggers.length ? h("div", { class: "card" }, ...triggers.map((t) => triggerRow(t, { stop: true }))) : h("p", { class: "muted", text: "None in the recent window." }),
       h(
         "div",
         { class: "actions", style: "margin-top:1.25rem" },

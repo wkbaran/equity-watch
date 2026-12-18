@@ -526,7 +526,7 @@
     {
       name: "get_alert",
       group: "read",
-      description: "One alert in full, with its recent fires. Give its id, or a symbol to get every live alert on that symbol.",
+      description: "One alert in full, with its recent fires. Each fire has `atr`, ATR(14) in dollars as of the close before it (null until recorded); a stop placed at a fire sits 2 ATR under its trigger price, rounded down to $0.05. Give its id, or a symbol to get every live alert on that symbol.",
       inputSchema: object({ alertId: alertIdProp, symbol: symbolProp }),
       async run(api, args) {
         const doc = await api.alerts();
@@ -543,7 +543,7 @@
             recentFires: fires
               .filter((t) => t.alertId === a.id)
               .slice(0, 5)
-              .map((t) => ({ id: t.id, headline: t.headline, triggeredAt: t.triggeredAt, triggerPrice: t.triggerPrice, verdict: t.verdict, status: t.status })),
+              .map((t) => ({ id: t.id, headline: t.headline, triggeredAt: t.triggeredAt, triggerPrice: t.triggerPrice, atr: t.atr, verdict: t.verdict, status: t.status })),
             queuedChanges: pendingFor(api, "alertId", a.id).map((p) => p.summary),
           }))
         );

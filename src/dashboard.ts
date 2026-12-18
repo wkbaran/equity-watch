@@ -197,6 +197,13 @@ export interface TriggerRow extends CrossingDetails {
   watchingSinceApprox: boolean;
   sinceWatching: string | null;
   ma: RevisitMa | null;
+  /**
+   * ATR(14) in dollars as of the close before the fire's trading day
+   * (RevisitEntry.atr), so the page can say where a stop placed at the fire
+   * would have sat. Null until `alert check` records it, and on anything but a
+   * fire. Fixed once set, so not volatile: it moves the fingerprint once.
+   */
+  atr: number | null;
 }
 
 export interface ApproachingRow {
@@ -755,6 +762,7 @@ export function buildDashboard(inputs: DashboardInputs): Dashboard {
           e.watchingSinceApprox ?? false
         ),
         ma: e.ma ?? null,
+        atr: isFire(e) ? e.atr ?? null : null,
         ...crossingDetails(e),
       };
     });

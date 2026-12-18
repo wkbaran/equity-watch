@@ -143,6 +143,15 @@ number as the rail and the overview tile.
   for its details and recent triggers. The header row (Holdings' too) stays pinned under the queue
   strip as you scroll; the search box and the add form above it scroll away.
 
+  Each fire in an alert's recent triggers, and a fire's own drawer (**Stop at 2 ATR**),
+  says where a stop placed at that moment would have sat: 2 ATR under the trigger
+  price, rounded down to $0.05 like every suggested stop. The ATR is ATR(14) as of
+  the close before the fire's trading day, what was known then, and is recorded on
+  the fire (`RevisitEntry.atr`) by `alert check`: a new fire gets it in the check
+  that records it, and older fires are filled newest first, 30 symbol-days a run.
+  A fire with no ATR yet says so. It is market data, not a position, so it shows
+  locked too.
+
   ![The Alerts table with one row per kind: a static alert with an edit pending tag, a price-AND-volume alert, a standalone volume alert, a moving-average alert and a trailing alert, the last two showing a moving level](images/alerts-table.png)
 
   One row per kind, above: the static alert carries an **edit pending** tag, the
