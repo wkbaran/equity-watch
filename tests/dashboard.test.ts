@@ -340,6 +340,13 @@ describe("buildDashboard", () => {
     expect(d.summary.triggersInWindow).toBe(2);
   });
 
+  it("tells a drift in ATRs when it was measured in them", () => {
+    const drift = revisit({ id: "drift", reason: "drift", triggeredAt: "2026-09-11T15:00:00.000Z", triggerPrice: 100, drift: { pct: 9.1, atrs: 3.4, quietSince: "2026-08-01T15:00:00.000Z" }, direction: "up" });
+    const [row] = base({ revisits: [drift] }).revisitQueue;
+    expect(row.headline).toBe("AAPL drifted 3.4 ATRs (9.1%) below its 110 level, which waits for a cross above, no fire since Aug 1");
+    expect(row.why).toMatch(/3\.4 ATRs \(9\.1%\) the wrong side/);
+  });
+
   it("carries every open entry unless a limit is given", () => {
     const revisits = Array.from({ length: 40 }, (_, i) =>
       revisit({ id: `rv${i}`, symbol: "AAPL", triggeredAt: new Date(Date.parse("2026-09-10T14:00:00.000Z") + i * 60_000).toISOString() })

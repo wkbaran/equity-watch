@@ -456,12 +456,21 @@ regular-session prices only:
   fire's price, since where they were dismissed wasn't recorded. A dismissal stops
   waiting only when the symbol is acted on (any alert, lot or stop change), a newer
   fire of the same alert supersedes it, or the alert's level moves.
-- **Drifts.** A static `up` or `down` alert with no fire, and no change to its symbol,
-  for `driftDays` calendar days (default 21) whose price is `driftPct` (default 6%) on
-  the wrong side of its level: below it for an `up` alert, above it for a `down` one.
+- **Drifts.** A static `up` or `down` alert on a symbol you don't hold, with no fire
+  and no change to its symbol for `driftDays` calendar days (default 5), whose price
+  is `driftAtr` ATRs (default 3) on the wrong side of its level: below it for an `up`
+  alert, above it for a `down` one. The ATR is ATR(14), the same one the Alerts page's
+  ATRs column shows, so a $1 ticker and a $300 stock are judged alike. A symbol whose
+  ATR hasn't been looked up yet is judged on `driftPct` percent (default 6%) instead.
   Relevel it the other way, or replace it, say with a trailing alert. A drift is not a
   fire: it takes no follow-ups, isn't counted as a trigger, and isn't told in stories.
-  A fire closes it. A dismissed drift comes back after its wait if it is still drifted.
+  A fire closes it. A dismissed drift comes back after its wait if it is still drifted,
+  unless the symbol is now held.
+
+  Until 2026-12-18 this was 6% after 21 quiet days, which raised a broad drop weeks
+  after it happened and held positions with the rest. The defaults come from 144
+  levels moved down by hand on 2026-12-18: three quarters of them sat 2.9 ATRs or more
+  above price, half 4 or more.
 
 Order, highest first: accelerating new fire (90), stop-out (70), new fire (60), reminder (50),
 accelerating older fire (40), drift (30), older fire (10), with 10 more for a held
@@ -478,7 +487,7 @@ the after-hours quote is not.
 Every threshold can be set in `analysis.config.json`:
 
 ```json
-{ "revisitQueue": { "accelerationPct": 2, "accelerationDays": 2, "dismissDays": 7, "driftDays": 21, "driftPct": 6 } }
+{ "revisitQueue": { "accelerationPct": 2, "accelerationDays": 2, "dismissDays": 7, "driftDays": 5, "driftAtr": 3, "driftPct": 6 } }
 ```
 
 ### Suggesting a level

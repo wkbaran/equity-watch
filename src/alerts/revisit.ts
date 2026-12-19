@@ -241,8 +241,11 @@ export interface RevisitEntry {
    * it would give the stop away.
    */
   stopped?: { saleId: string };
-  /** On a drift entry: how far the wrong side price was, and the last activity it was measured from. */
-  drift?: { pct: number; quietSince: string };
+  /**
+   * On a drift entry: how far the wrong side price was, in percent and (when the
+   * symbol had an ATR, from 2026-12-18) in ATRs, and the last activity it was measured from.
+   */
+  drift?: { pct: number; quietSince: string; atrs?: number };
   /** Set once if price ran `accelerationPct` past the level within `accelerationDays` of the fire. */
   accelerated?: { at: string; price: number; pct: number };
   /**

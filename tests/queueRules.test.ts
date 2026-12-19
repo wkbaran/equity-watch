@@ -177,7 +177,7 @@ describe("applyQueueRules", () => {
 
   describe("(c) drifted", () => {
     // Created 09-01, never fired: 50 days quiet by 10-21.
-    it("raises an entry for an alert quiet 21 days and 6% the wrong side", () => {
+    it("raises an entry for an alert quiet 5 days and, with no ATR, 6% the wrong side", () => {
       const entries: RevisitEntry[] = [];
       const result = applyQueueRules(entries, [alert()], prices(93.9), NOW);
       expect(result.created).toHaveLength(1);
@@ -203,11 +203,42 @@ describe("applyQueueRules", () => {
       expect(applyQueueRules([], [alert({ direction: "either" })], prices(80), NOW).created).toEqual([]);
     });
 
-    it("waits out 21 days from the last fire or the last change to the symbol", () => {
-      expect(applyQueueRules([], [alert({ lastTriggeredAt: "2026-10-05T15:00:00.000Z" })], prices(90), NOW).created).toEqual([]);
+    it("waits out driftDays (5) from the last fire or the last change to the symbol", () => {
+      expect(applyQueueRules([], [alert({ lastTriggeredAt: "2026-10-18T15:00:00.000Z" })], prices(90), NOW).created).toEqual([]);
+      expect(applyQueueRules([], [alert({ lastTriggeredAt: "2026-10-15T15:00:00.000Z" })], prices(90), NOW).created).toHaveLength(1);
       expect(applyQueueRules([], [alert()], prices(94.5), NOW).created).toEqual([]);
-      const acted = fire({ triggeredAt: "2026-09-02T15:00:00.000Z", status: "applied", resolvedAt: "2026-10-10T15:00:00.000Z" });
+      const acted = fire({ triggeredAt: "2026-09-02T15:00:00.000Z", status: "applied", resolvedAt: "2026-10-19T15:00:00.000Z" });
       expect(applyQueueRules([acted], [alert()], prices(90), NOW).created).toEqual([]);
+    });
+
+    describe("with an ATR", () => {
+      // Both 10% under a level: a couple of ordinary days for one, weeks for the other.
+      const atrs = (atr: number) => ({ atrs: new Map([["IBM", atr]]) });
+
+      it("counts the gap in ATRs, not percent", () => {
+        // 10 under 100 on an ATR of 4 is 2.5 ATRs: not drifted, though 10% is past 6%.
+        expect(applyQueueRules([], [alert()], prices(90), NOW, DEFAULT_QUEUE_SETTINGS, new Set(), atrs(4)).created).toEqual([]);
+        // On an ATR of 2 it is 5 ATRs, and the entry records both.
+        const [entry] = applyQueueRules([], [alert()], prices(90), NOW, DEFAULT_QUEUE_SETTINGS, new Set(), atrs(2)).created;
+        expect(entry.drift).toMatchObject({ pct: 10, atrs: 5 });
+        expect(queueRank(entry, false, NOW).why).toMatch(/5 ATRs \(10%\) the wrong side/);
+        // And 3 ATRs is enough even when it is under 6%: 3 under 100 on an ATR of 1.
+        expect(applyQueueRules([], [alert()], prices(97), NOW, DEFAULT_QUEUE_SETTINGS, new Set(), atrs(1)).created).toHaveLength(1);
+      });
+
+      it("falls back to percent for a symbol with no ATR yet", () => {
+        const [entry] = applyQueueRules([], [alert()], prices(93.9), NOW, DEFAULT_QUEUE_SETTINGS, new Set(), { atrs: new Map([["OTHER", 1]]) }).created;
+        expect(entry.drift).toEqual({ pct: 6.1, quietSince: "2026-09-01T14:00:00.000Z" });
+      });
+    });
+
+    it("leaves held positions alone, and doesn't bring back their dismissed drifts", () => {
+      const held = { held: new Set(["IBM"]) };
+      expect(applyQueueRules([], [alert()], prices(80), NOW, DEFAULT_QUEUE_SETTINGS, new Set(), held).created).toEqual([]);
+      const entries = applyQueueRules([], [alert()], prices(90), at("2026-10-01T15:00:00.000Z")).created;
+      dismissWithSnooze(entries[0], 7, DEFAULT_QUEUE_SETTINGS, at("2026-10-01T16:00:00.000Z"));
+      applyQueueRules(entries, [alert()], prices(90), NOW, DEFAULT_QUEUE_SETTINGS, new Set(), held);
+      expect(entries[0].status).toBe("dismissed");
     });
 
     it("is closed by a fire, and is never a fire itself", () => {

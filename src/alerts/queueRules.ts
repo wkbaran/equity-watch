@@ -13,8 +13,11 @@
  *   the alert's direction past where it was when dismissed, the entry reopens:
  *   relevel it, remove it, or dismiss it again to start the wait over.
  * - **Drifts.** An alert with no fire for `driftDays` whose price sits
- *   `driftPct` on the wrong side of its level: relevel it the other way or
- *   replace it, say with a trailing alert.
+ *   `driftAtr` ATRs on the wrong side of its level (`driftPct` percent when the
+ *   symbol has no ATR yet), held positions aside: relevel it the other way or
+ *   replace it, say with a trailing alert. Before 2026-12-18 this was 6% after
+ *   21 days, which caught a broad drop weeks late and judged a $1 ticker and a
+ *   $300 stock by the same percent.
  *
  * Everything here is judged on a regular-session price only (the quote is a
  * hint outside it), and run by `alert check`. Priority is computed when the
@@ -38,7 +41,9 @@ export interface QueueSettings {
   dismissDays: number;
   /** Calendar days with no fire (or change) before an alert can drift. */
   driftDays: number;
-  /** Percent on the wrong side of the level that counts as drifted. */
+  /** ATRs on the wrong side of the level that count as drifted. */
+  driftAtr: number;
+  /** Percent on the wrong side that counts as drifted, for a symbol with no ATR yet. */
   driftPct: number;
 }
 
@@ -46,7 +51,8 @@ export const DEFAULT_QUEUE_SETTINGS: QueueSettings = {
   accelerationPct: 2,
   accelerationDays: 2,
   dismissDays: 7,
-  driftDays: 21,
+  driftDays: 5,
+  driftAtr: 3,
   driftPct: 6,
 };
 
@@ -103,7 +109,8 @@ export function applyQueueRules(
   prices: Map<string, number>,
   now: Date,
   settings: QueueSettings = DEFAULT_QUEUE_SETTINGS,
-  ignored: Set<string> = new Set()
+  ignored: Set<string> = new Set(),
+  context: DriftContext = {}
 ): QueueRulesResult {
   const created: RevisitEntry[] = [];
   const changed = new Set<RevisitEntry>();
@@ -113,6 +120,8 @@ export function applyQueueRules(
   const nowIso = now.toISOString();
   const alertsById = new Map(alerts.map((a) => [a.id, a]));
   const priceOf = (symbol: string) => prices.get(symbol);
+  const atrs = context.atrs ?? new Map<string, number>();
+  const held = context.held ?? new Set<string>();
 
   for (const e of entries) {
     // A stop-out waits for a person: no fire closes it and no price brings back its dismissal.
@@ -121,6 +130,7 @@ export function applyQueueRules(
     if (price === undefined) continue;
     const alert = alertsById.get(e.alertId);
     const live = alert !== undefined && alert.status === "live" && alert.kind === "static" ? alert : null;
+    const heldNow = held.has(e.symbol.toUpperCase());
 
     // A fire closes the alert's open drift: it isn't drifting any more.
     if (!isFire(e) && e.status === "open" && firedSince(entries, e.alertId, e.triggeredAt)) {
@@ -162,7 +172,8 @@ export function applyQueueRules(
       if (live === null || live.level !== e.levelAtTrigger || firedSince(entries, e.alertId, e.triggeredAt)) continue;
       const fired = entryDirection(e);
       if (isFire(e) && (fired === null || !watchesDirection(live.direction, fired))) continue;
-      const reopen = isFire(e) ? keptGoing(e, price) : stillDrifted(live, price, settings);
+      // A held position's level is not reset this way, so its drift stays down.
+      const reopen = isFire(e) ? keptGoing(e, price) : !heldNow && driftOf(live, price, atrs.get(e.symbol), settings) !== null;
       if (reopen) {
         e.reminder = { at: nowIso, price, dismissedAt: e.resolvedAt, dismissedPrice: e.dismissedPrice ?? null };
         e.status = "open";
@@ -175,14 +186,17 @@ export function applyQueueRules(
     }
   }
 
-  // (c) Alerts gone quiet because price went the other way.
+  // (c) Alerts gone quiet because price went the other way. Held positions
+  // aside: their levels are set from the purchase (holdings cover), not reset
+  // after a drop.
   for (const alert of alerts) {
     if (alert.status !== "live" || alert.kind !== "static" || ignored.has(alert.symbol.toUpperCase())) continue;
+    if (held.has(alert.symbol.toUpperCase())) continue;
     const dir = watchedDirection(alert);
     const price = priceOf(alert.symbol);
     if (dir === null || price === undefined) continue;
-    const pct = -pctPast(price, alert.level, dir);
-    if (pct < settings.driftPct) continue;
+    const gap = driftOf(alert, price, atrs.get(alert.symbol), settings);
+    if (gap === null) continue;
     const quietSince = lastActivity(alert, entries);
     if (now.getTime() - new Date(quietSince).getTime() < settings.driftDays * 86_400_000) continue;
     // One drift per quiet stretch: an open or dismissed one raised since the
@@ -195,14 +209,41 @@ export function applyQueueRules(
     const entry: RevisitEntry = {
       ...newRevisitEntry(alert, price, nowIso, "regular", { direction: dir }),
       reason: "drift",
-      drift: { pct: round(pct, 1), quietSince },
+      drift: { pct: round(gap.pct, 1), quietSince, ...(gap.atrs === null ? {} : { atrs: round(gap.atrs, 1) }) },
       condition: describeAlertCondition(alert),
     };
     created.push(entry);
-    lines.push(`  ${alert.symbol}: ${round(pct, 1)}% the wrong side of ${alert.level}, quiet since ${quietSince.slice(0, 10)}; queued as drifted.`);
+    lines.push(`  ${alert.symbol}: ${driftText(entry.drift!)} the wrong side of ${alert.level}, quiet since ${quietSince.slice(0, 10)}; queued as drifted.`);
   }
 
   return { created, changed: [...changed], lines };
+}
+
+/**
+ * How far the wrong side of its level a static alert's price sits, when that
+ * is far enough to count as drifted: `driftAtr` ATRs, or `driftPct` percent for
+ * a symbol with no ATR yet. Null when it isn't drifted (or watches either way).
+ */
+function driftOf(alert: StaticAlert, price: number, atr: number | undefined, settings: QueueSettings): { pct: number; atrs: number | null } | null {
+  const dir = watchedDirection(alert);
+  if (dir === null) return null;
+  const pct = -pctPast(price, alert.level, dir);
+  if (atr !== undefined && atr > 0) {
+    const atrs = (dir === "up" ? alert.level - price : price - alert.level) / atr;
+    return atrs >= settings.driftAtr ? { pct, atrs } : null;
+  }
+  return pct >= settings.driftPct ? { pct, atrs: null } : null;
+}
+
+/** "3.4 ATRs (12.5%)", or "12.5%" for a drift recorded without an ATR. */
+export function driftText(drift: { pct: number; atrs?: number }): string {
+  return drift.atrs === undefined ? `${drift.pct}%` : `${drift.atrs} ATRs (${drift.pct}%)`;
+}
+
+/** What the rules need beyond prices: ATRs by symbol (symbolAtr.ts) and the held symbols, upper-cased. */
+export interface DriftContext {
+  atrs?: Map<string, number>;
+  held?: Set<string>;
 }
 
 /** Past the level in the fire's direction, and further than where it was dismissed. */
@@ -211,11 +252,6 @@ function keptGoing(e: RevisitEntry, price: number): boolean {
   if (dir === null || e.levelAtTrigger === null) return false;
   const from = e.dismissedPrice ?? e.triggerPrice;
   return pctPast(price, e.levelAtTrigger, dir) > 0 && pctPast(price, from, dir) > 0;
-}
-
-function stillDrifted(alert: StaticAlert, price: number, settings: QueueSettings): boolean {
-  const dir = watchedDirection(alert);
-  return dir !== null && -pctPast(price, alert.level, dir) >= settings.driftPct;
 }
 
 /**
@@ -265,7 +301,7 @@ export function queueRank(e: RevisitEntry, held: boolean, now: Date, settings: Q
     priority = POINTS.drift;
     reason = "drift";
     const quiet = e.drift ? `no fire since ${shortDate(e.drift.quietSince)}` : "no recent fire";
-    reasons.push(`Drifted: ${quiet}, and ${e.drift?.pct ?? settings.driftPct}% the wrong side of its level when noticed`);
+    reasons.push(`Drifted: ${quiet}, and ${e.drift ? driftText(e.drift) : `${settings.driftPct}%`} the wrong side of its level when noticed`);
   } else if (e.reminder !== undefined) {
     priority = POINTS.reminder;
     reason = "reminder";

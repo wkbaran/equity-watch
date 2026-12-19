@@ -225,7 +225,7 @@ The queue row is the whole verdict in one place: priority, the English headline,
 The priority is not a recommendation to buy. It ranks what most deserves your
 attention. New fires go to the top, and fires that ran 2% past their level within two
 days go above those. Next come reminders: dismissals whose wait ran out while price
-kept going. Then drifts: alerts quiet for three weeks because price went 6% the other
+kept going. Then drifts: alerts on symbols you don't hold whose price went 3 ATRs the other
 way. A held position adds to any of them. Dismiss takes a row off the queue for a
 number of trading days, never for good. [`docs/ALERTS.md`](docs/ALERTS.md#what-is-in-the-queue-and-in-what-order)
 has the rules and their settings.

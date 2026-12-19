@@ -163,7 +163,8 @@ export function triggerHeadline(entry: RevisitEntry, ctx: NarrativeContext): str
   // in the numbers recorded when it was, so the line doesn't move with price.
   if (entry.reason === "drift") {
     const dir = entry.direction ?? "up";
-    const how = entry.drift ? `${pct(entry.drift.pct)} ${otherSide(dir)}` : otherSide(dir);
+    const size = entry.drift === undefined ? null : entry.drift.atrs === undefined ? pct(entry.drift.pct) : `${entry.drift.atrs} ATRs (${pct(entry.drift.pct)})`;
+    const how = size === null ? otherSide(dir) : `${size} ${otherSide(dir)}`;
     const quiet = entry.drift ? `, no fire since ${shortDate(entry.drift.quietSince)}` : "";
     return `${subject} drifted ${how} its ${entry.levelAtTrigger ?? "alert"} level, which waits for a cross ${sideOf(dir)}${quiet}`;
   }

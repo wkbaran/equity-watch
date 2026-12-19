@@ -1922,6 +1922,15 @@ tied and the queue was oldest-first. Things that look simplifiable and aren't:
   `foldLegacyRevisits` skip it (or it would swallow follow-ups), `triggersInWindow`
   and stories leave it out, and `isFire` is the test. Any new reader of the queue that
   means "fires" must filter on it.
+- **A drift is measured in ATRs and skips held symbols** (2026-12-18, the user's
+  ask: percent misjudged a $1 ticker against a $300 stock, and 21 quiet days raised
+  a broad drop weeks late). `alert check` refreshes `.cache/atr.json`
+  (`src/alerts/symbolAtr.ts`, 60 symbols a run) *before* the rules run, and the
+  rules fall back to `driftPct` only for a symbol with no ATR. `dashboard` and
+  `alert revisit rules` only read the file; neither fetches. Held symbols are left
+  out because their level comes from the purchase (`holdings cover`), and the user
+  doesn't reset those after a drop. `RevisitEntry.drift.atrs` is recorded once, like
+  `pct`, so the `why` that quotes it stays fingerprint-safe.
 - **A dismissal is a wait, never an end** (the user's rule, 2026-10-23: alerts are
   never disarmed). Absent `snoozeDays` (every dismissal before that date) waits the
   default; there is no "never" in the validator, page or tools. Only `null` settles

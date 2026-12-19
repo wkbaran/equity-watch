@@ -29,7 +29,7 @@ import {
 } from "./alerts/models.js";
 import { endedOnFiredSide, entryDirection, reversalOf, reversionWindowFor, sideOf } from "./alerts/reversion.js";
 import { currentAtrs, loadAtrStore, refreshAtrs, saveAtrStore, type AtrStore } from "./alerts/symbolAtr.js";
-import { applyQueueRules, compareRanked, dismissWithSnooze, queueRank, queueSettings, snoozeText } from "./alerts/queueRules.js";
+import { applyQueueRules, compareRanked, dismissWithSnooze, driftText, queueRank, queueSettings, snoozeText } from "./alerts/queueRules.js";
 import { DEFAULT_TOUCH_MARGIN_PCT, describeMaAlert, type DailyHistoryResolver } from "./alerts/maEngine.js";
 import { describeAlertCondition, describeVolumeCondition } from "./alerts/describe.js";
 import { liveAlertsFor, normalizeSymbolQuery, renderSymbolAlerts } from "./alerts/symbolView.js";
@@ -1249,6 +1249,7 @@ interface AlertCheckOpts extends AlertCommonOpts {
   ignoreHours?: boolean;
   cacheDir: string;
   config: string;
+  holdingsFile: string;
   profileCacheDir: string;
 }
 
@@ -1321,12 +1322,15 @@ async function cmdAlertCheck(opts: AlertCheckOpts): Promise<void> {
     console.log(describeFollowUpEvent(event));
   }
   saveAlerts(opts.alertsFile, alerts);
-  // Each alert's gap in ATRs, for the Alerts page. After the fires, so a
+  // Each alert's gap in ATRs, for the Alerts page and the drift rule. After the fires, so a
   // check's own quotes and bars go out first.
-  await refreshAlertAtrs(opts, alerts, ignored, now);
+  const atrStore = await refreshAlertAtrs(opts, alerts, ignored, now);
   // After the fires, so a fire this check is new, can be accelerating, and
   // closes its alert's drift.
-  const queue = applyQueueRules([...stored, ...revisits], alerts, regularPrices, now, queueSettings(config), ignored);
+  const queue = applyQueueRules([...stored, ...revisits], alerts, regularPrices, now, queueSettings(config), ignored, {
+    atrs: currentAtrs(atrStore, marketDate(now)),
+    held: heldSymbolsOf(loadHoldingsStore(opts.holdingsFile)),
+  });
   for (const line of queue.lines) {
     console.log(line);
   }
@@ -1437,6 +1441,7 @@ function cmdSpreadsList(opts: SpreadsOpts): void {
 }
 
 interface RevisitRulesOpts extends AlertCommonOpts {
+  holdingsFile: string;
   config: string;
 }
 
@@ -1480,7 +1485,10 @@ async function cmdRevisitRules(opts: RevisitRulesOpts): Promise<void> {
     if (quote.regularPrice !== undefined) prices.set(symbol, quote.regularPrice);
   }
   const stored = loadRevisits(opts.revisitsFile);
-  const result = applyQueueRules(stored, alerts, prices, now, queueSettings(config), ignored);
+  const result = applyQueueRules(stored, alerts, prices, now, queueSettings(config), ignored, {
+    atrs: currentAtrs(loadAtrStore(), marketDate(now)),
+    held: heldSymbolsOf(loadHoldingsStore(opts.holdingsFile)),
+  });
   for (const line of result.lines) {
     console.log(line);
   }
@@ -1565,7 +1573,7 @@ function cmdRevisitList(opts: RevisitListOpts): void {
     const direction = entryDirection(e);
     const fired =
       e.reason === "drift"
-        ? `drifted from ${level} (${e.drift?.pct ?? "?"}% the wrong side)`
+        ? `drifted from ${level} (${e.drift ? driftText(e.drift) : "?"} the wrong side)`
         : e.reason === "stopped"
           ? `stopped out, alert at ${level}, sold`
           : direction === null
@@ -3226,6 +3234,7 @@ function buildProgram(): Command {
   withAlertCommon(revisitCmd.command("rules"))
     .description("Apply the queue rules now, on each symbol's last regular-session trade (alert check does this in the session)")
     .option(...configOption())
+    .option(...HOLDINGS_FILE_OPTION)
     .action((opts: RevisitRulesOpts) => cmdRevisitRules(opts));
 
   withAlertCommon(revisitCmd.command("stop-outs"))
@@ -3248,6 +3257,7 @@ function buildProgram(): Command {
     .option("--ignore-hours", "Poll regardless of market hours")
     .option(...CACHE_DIR_OPTION)
     .option(...PROFILE_CACHE_DIR_OPTION)
+    .option(...HOLDINGS_FILE_OPTION)
     .action((opts: AlertCheckOpts) => cmdAlertCheck(opts));
 
   const spreadsCmd = program.command("spreads").description("Stop alerts for option spreads, set by spread-book through the shared directory");
