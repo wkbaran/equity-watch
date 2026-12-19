@@ -25,8 +25,10 @@ import { baselineKey, computeBaseline } from "./alerts/volumeBaseline.js";
 import {
   DEFAULT_ALERT_DIRECTION,
   effectiveTrigger,
+  type Alert as WatchAlert,
 } from "./alerts/models.js";
 import { endedOnFiredSide, entryDirection, reversalOf, reversionWindowFor, sideOf } from "./alerts/reversion.js";
+import { currentAtrs, loadAtrStore, refreshAtrs, saveAtrStore, type AtrStore } from "./alerts/symbolAtr.js";
 import { applyQueueRules, compareRanked, dismissWithSnooze, queueRank, queueSettings, snoozeText } from "./alerts/queueRules.js";
 import { DEFAULT_TOUCH_MARGIN_PCT, describeMaAlert, type DailyHistoryResolver } from "./alerts/maEngine.js";
 import { describeAlertCondition, describeVolumeCondition } from "./alerts/describe.js";
@@ -407,6 +409,41 @@ async function fillRevisitAtrs(opts: CommonOpts, entries: RevisitEntry[]): Promi
       return undefined;
     }
   });
+}
+
+/**
+ * ATR(14) for every symbol with a live alert (src/alerts/symbolAtr.ts), a few
+ * dozen stalest a run. Best-effort like the fires' ATRs: a failed fetch leaves
+ * the symbol for the next run, and an expired login stops the pass. Fetched
+ * uncached: the ATR file is the cache, and a bar file per symbol per day would
+ * pile up seven hundred files a day in .cache/bars.
+ */
+async function refreshAlertAtrs(opts: CommonOpts, alerts: WatchAlert[], ignored: Set<string>, now: Date): Promise<AtrStore> {
+  const store = loadAtrStore();
+  if (schwabCredentials(opts) === null) {
+    return store;
+  }
+  const symbols = new Set(alerts.filter((a) => a.status === "live" && !ignored.has(a.symbol.toUpperCase())).map((a) => a.symbol));
+  const today = marketDate(now);
+  const provider = schwabProvider(opts);
+  let loginFailed = false;
+  const set = await refreshAtrs(store, symbols, today, async (symbol) => {
+    if (loginFailed) return undefined;
+    try {
+      const atr = averageTrueRange(await dailyBarsBefore(provider, symbol, today));
+      return atr === null ? null : round(atr, 4);
+    } catch (err) {
+      console.error(`  ! ${symbol}: daily bars failed (${errorText(err)}); its ATR waits for a later run.`);
+      loginFailed = err instanceof SchwabAuthError;
+      return undefined;
+    }
+  });
+  saveAtrStore(store);
+  const due = [...symbols].filter((s) => store[s]?.asOf !== today).length;
+  if (set.length > 0) {
+    console.log(`Refreshed ATR for ${set.length} symbol(s)${due > 0 ? `; ${due} still due today` : ""}.`);
+  }
+  return store;
 }
 
 const VOLUME_BASELINE_CACHE_DIR = join(".cache", "volume-baseline");
@@ -1284,6 +1321,9 @@ async function cmdAlertCheck(opts: AlertCheckOpts): Promise<void> {
     console.log(describeFollowUpEvent(event));
   }
   saveAlerts(opts.alertsFile, alerts);
+  // Each alert's gap in ATRs, for the Alerts page. After the fires, so a
+  // check's own quotes and bars go out first.
+  await refreshAlertAtrs(opts, alerts, ignored, now);
   // After the fires, so a fire this check is new, can be accelerating, and
   // closes its alert's drift.
   const queue = applyQueueRules([...stored, ...revisits], alerts, regularPrices, now, queueSettings(config), ignored);
@@ -2576,6 +2616,8 @@ async function cmdDashboard(opts: DashboardOpts): Promise<void> {
     }
   }
   const daily = await heldDailyStats(opts, firstPurchase, new Date());
+  // Read, never fetched here: `alert check` keeps the file current.
+  const alertAtrs = currentAtrs(loadAtrStore(), marketDate(new Date()));
 
   const build = (quotes: Map<string, Quote>) =>
     buildDashboard({
@@ -2613,7 +2655,7 @@ async function cmdDashboard(opts: DashboardOpts): Promise<void> {
     const quoteless = build(new Map());
     const fingerprint = siteFingerprint(
       siteDocument(quoteless, siteOptions, ops),
-      buildAlertRows(alerts, new Map(), ignored, exchanges, heldSymbols),
+      buildAlertRows(alerts, new Map(), ignored, exchanges, heldSymbols, alertAtrs),
       vaultToken === null ? null : vaultContents(quoteless, holdings, spreadStops, ordersForPage())
     );
     const decision = shouldPublish(loadPublishState(), fingerprint, new Date(), opts.maxStaleMinutes, ops.nextCheckAt);
@@ -2663,7 +2705,7 @@ async function cmdDashboard(opts: DashboardOpts): Promise<void> {
   // Fingerprint what is actually published, so holdings changes don't trigger
   // a publish while the holdings section is off.
   const siteDashboard = siteDocument(dashboard, siteOptions, ops);
-  const alertRows = buildAlertRows(alerts, quotes, ignored, exchanges, heldSymbols);
+  const alertRows = buildAlertRows(alerts, quotes, ignored, exchanges, heldSymbols, alertAtrs);
   const vault = vaultToken === null ? null : vaultContents(dashboard, holdings, spreadStops, ordersForPage());
   if (siteDir !== undefined) {
     writeSite(siteDir, dashboard, siteOptions, alertRows, ops, vault === null ? null : sealVault(vault, vaultToken!));

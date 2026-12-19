@@ -164,7 +164,8 @@ describe("siteFingerprint", () => {
   const fp = (alerts: Parameters<typeof buildAlertRows>[0], q: Map<string, Quote>) =>
     siteFingerprint(
       siteDocument(buildDashboard({ alerts, revisits: [], holdings: emptyHoldingsStore(), quotes: q, now: NOW }), { holdings: false }),
-      buildAlertRows(alerts, q, new Set())
+      // With ATRs, so the gap in ATRs (which moves with price) is exercised too.
+      buildAlertRows(alerts, q, new Set(), new Map(), new Set(), new Map([["TEST", 2], ["MAV", 4], ["TRL", 1.5]]))
     );
 
   it("is the same with and without quotes, so the CLI can decide before fetching any", () => {

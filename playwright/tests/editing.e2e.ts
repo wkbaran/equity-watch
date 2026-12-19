@@ -1356,6 +1356,24 @@ test.describe("sorting the alerts table by its headers", () => {
     await expect(page.locator("#alerts-index")).toBeHidden();
   });
 
+  test("ATRs sorts by the gap in ATRs, and says the ATR on hover", async ({ page }) => {
+    await openAlerts(page);
+    const header = page.locator("#alerts-head th", { hasText: "ATRs" });
+    await header.click();
+    await expect(page.locator("#alerts-sort")).toHaveValue("vsAtrDesc");
+    await header.click();
+    await expect(page.locator("#alerts-sort")).toHaveValue("vsAtrAsc");
+    const cells = page.locator("#alerts-table tbody td:nth-child(7)");
+    const gaps = (await cells.allInnerTexts()).map((t) => {
+      const n = Number.parseFloat(t.replace(/[^\d.+-]/g, ""));
+      return Number.isNaN(n) ? null : n;
+    });
+    expect(inOrder(gaps, 1)).toBe(true);
+    // AA: 46.34 against 55 on an ATR of 1.8 is the furthest under.
+    await expect(cells.first()).toHaveText("-4.8");
+    await expect(cells.first()).toHaveAttribute("title", "ATR 1.80");
+  });
+
   test("Last fired starts most recent first, and the menu follows", async ({ page }) => {
     await openAlerts(page);
     const header = page.locator("#alerts-head th", { hasText: "Last fired" });

@@ -197,6 +197,9 @@ const VOLATILE_KEYS = new Set([
   // on nearly every check, and distance moves with price.
   "movingLevel",
   "vsLevelPct",
+  // The same gap in ATRs. The ATR itself (`atr`) changes once a trading day and
+  // is not here: it moves once a trading day, as alert check's refresh reaches each symbol.
+  "vsLevelAtr",
   // Advance/drift with the clock rather than with anything that happened: the
   // watermark moves on every clean drain, and the cadence is a rounded median
   // of those gaps. Both ride along with publishes that have a reason.

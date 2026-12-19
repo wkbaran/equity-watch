@@ -484,11 +484,11 @@
       name: "list_alerts",
       group: "read",
       description:
-        "Live alerts from the alert book (several hundred), filtered and capped. Give a symbol prefix or a kind to narrow it; the reply says how many matched. Returns each alert's id, condition, level and distance from price.",
+        "Live alerts from the alert book (several hundred), filtered and capped. Give a symbol prefix or a kind to narrow it; the reply says how many matched. Returns each alert's id, condition, level and distance from price, in percent and in ATRs (ATR(14) in dollars as `atr`, null until looked up).",
       inputSchema: object({
         symbol: { type: "string", description: "Symbol prefix to match, e.g. AA matches AAPL and AAL." },
         kind: { type: "string", enum: ["static", "trailing", "ma", "volume"], description: "Only alerts of this kind." },
-        sort: { type: "string", enum: ["symbol", "closest", "triggers"], description: "symbol (default), closest to its level, or most triggered." },
+        sort: { type: "string", enum: ["symbol", "closest", "triggers", "atrs"], description: "symbol (default), closest to its level, most triggered, or atrs: furthest below its level in ATRs first." },
         limit: { type: "integer", minimum: 1, maximum: 200, description: "How many to return (default 50)." },
       }),
       async run(api, args) {
@@ -500,6 +500,7 @@
         const gap = (a) => (a.vsLevelPct === null ? Infinity : Math.abs(a.vsLevelPct));
         if (args.sort === "closest") rows = [...rows].sort((a, b) => gap(a) - gap(b));
         else if (args.sort === "triggers") rows = [...rows].sort((a, b) => b.triggerCount - a.triggerCount);
+        else if (args.sort === "atrs") rows = [...rows].sort((a, b) => (a.vsLevelAtr ?? Infinity) - (b.vsLevelAtr ?? Infinity));
         else rows = [...rows].sort((a, b) => a.symbol.localeCompare(b.symbol));
         const limit = Number.isInteger(args.limit) ? Math.min(200, Math.max(1, args.limit)) : 50;
         return say({
@@ -516,6 +517,8 @@
             volume: a.volume,
             price: a.price,
             vsLevelPct: a.vsLevelPct,
+            vsLevelAtr: a.vsLevelAtr ?? null,
+            atr: a.atr ?? null,
             triggerCount: a.triggerCount,
             lastTriggeredAt: a.lastTriggeredAt,
             heldPosition: a.heldPosition,

@@ -19,6 +19,7 @@ import {
   type VolumeCondition,
 } from "../alerts/models.js";
 import type { Quote } from "../providers/schwab.js";
+import { gapInAtrs } from "../alerts/symbolAtr.js";
 import { round } from "../round.js";
 import { tradingViewUrl } from "../tradingview.js";
 
@@ -93,6 +94,17 @@ export interface AlertRow {
   /** Price relative to the level (or moving level), in percent. Positive means price is above it. */
   vsLevelPct: number | null;
   /**
+   * ATR(14) in dollars as of the last close (src/alerts/symbolAtr.ts), null
+   * until `alert check` has looked the symbol up. Changes once a trading day.
+   */
+  atr: number | null;
+  /**
+   * Price relative to the level (or moving level) in ATRs, same sign as
+   * `vsLevelPct`. Ten percent is a couple of ordinary days for a $1 ticker and
+   * weeks of travel for a $300 stock; this reads the same for both.
+   */
+  vsLevelAtr: number | null;
+  /**
    * Whether the symbol is a position. The same flag TriggerRow carries, and
    * publishable for the same reason: that a name is held says nothing about
    * size or value (see siteDocument). Without it the page could only tell
@@ -110,7 +122,9 @@ export function buildAlertRows(
   ignored: Set<string>,
   exchanges: Map<string, string> = new Map(),
   /** Held symbols, upper-cased, as buildDashboard derives them from the lots. */
-  held: Set<string> = new Set()
+  held: Set<string> = new Set(),
+  /** ATR(14) by symbol, from `currentAtrs`. */
+  atrs: Map<string, number> = new Map()
 ): AlertRow[] {
   return alerts
     .filter((a) => a.status === "live" && !ignored.has(a.symbol.toUpperCase()))
@@ -119,6 +133,8 @@ export function buildAlertRows(
       const level = a.kind === "static" ? a.level : null;
       const movingLevel = a.kind === "trailing" ? round(effectiveTrigger(a)) : a.kind === "ma" ? a.lastLevel : null;
       const reference = level ?? movingLevel;
+      const atr = atrs.get(a.symbol) ?? null;
+      const vsAtr = gapInAtrs(price, reference, atr);
       return {
         id: a.id,
         symbol: a.symbol,
@@ -144,6 +160,8 @@ export function buildAlertRows(
         watchingSinceApprox: a.watchingSinceApprox,
         price,
         vsLevelPct: price === null || reference === null || reference === 0 ? null : round(((price - reference) / reference) * 100),
+        atr,
+        vsLevelAtr: vsAtr === null ? null : round(vsAtr, 1),
         heldPosition: held.has(a.symbol.toUpperCase()),
         chartUrl: tradingViewUrl(a.symbol, exchanges.get(a.symbol)),
       };

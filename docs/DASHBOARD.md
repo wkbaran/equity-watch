@@ -136,12 +136,21 @@ number as the rail and the overview tile.
   view is open so the every-minute poll of `dashboard.json` stays small. Each row
   shows the condition in words, its level, the current price and distance, how often
   it has fired, and when. You can search, filter by kind, and sort (symbol, closest
-  to level, most triggered, recently or least recently fired, vs level either way,
-  newest). Clicking the "vs level" or "Last fired" header sorts by that column, and
+  to level, most triggered, recently or least recently fired, vs level or ATRs either way,
+  newest). Clicking the "vs level", "ATRs" or "Last fired" header sorts by that column, and
   a second click reverses it; alerts with no value there sort last. A trailing trigger or moving
   average shows as "moving". An A–Z rail appears under the symbol sort. Click a row
   for its details and recent triggers. The header row (Holdings' too) stays pinned under the queue
   strip as you scroll; the search box and the add form above it scroll away.
+
+  The **ATRs** column is the same gap measured in ATR(14), the stock's typical daily
+  range, signed like "vs level" (hover a cell for the ATR in dollars). Ten percent is
+  a couple of ordinary days for a $1 ticker and weeks of travel for a $300 stock;
+  ATRs read the same for both, so sorting by them is the way to find levels price has
+  left behind. `alert check` looks each symbol's ATR up once a trading day, from the
+  completed daily bars, 60 symbols a run stalest first, so a book of 700 is current
+  within three hours of the 4:00 ET pre-market start, well before the open. Until a symbol is looked up its
+  cell shows "–". The values are kept in `.cache/atr.json`.
 
   Each fire in an alert's recent triggers, and a fire's own drawer (**Stop at 2 ATR**),
   says where a stop placed at that moment would have sat: 2 ATR under the trigger

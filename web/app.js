@@ -101,6 +101,8 @@
   const money = (n) =>
     n === null || n === undefined ? "–" : n.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   const pct = (n) => (n === null || n === undefined ? "–" : `${n > 0 ? "+" : ""}${n.toFixed(1)}%`);
+  /** A gap in ATRs, signed like `pct`. */
+  const atrGap = (n) => (n === null || n === undefined ? "–" : `${n > 0 ? "+" : ""}${n.toFixed(1)}`);
   // ---- volumes ---------------------------------------------------------------
   //
   // Share counts in and out: "2.5M" typed into the edit form, "2.5M" wherever a
@@ -4711,6 +4713,8 @@
     leastRecent: (a, b) => nullsLast(a.lastTriggeredAt, b.lastTriggeredAt, 1),
     vsLevelDesc: (a, b) => nullsLast(a.vsLevelPct, b.vsLevelPct, -1),
     vsLevelAsc: (a, b) => nullsLast(a.vsLevelPct, b.vsLevelPct, 1),
+    vsAtrDesc: (a, b) => nullsLast(a.vsLevelAtr, b.vsLevelAtr, -1),
+    vsAtrAsc: (a, b) => nullsLast(a.vsLevelAtr, b.vsLevelAtr, 1),
     newest: (a, b) => b.createdAt.localeCompare(a.createdAt),
   };
 
@@ -4718,11 +4722,13 @@
    * The alerts table's sortable headers, each a pair of ALERT_SORTS keys: the
    * first is what a click on another column lands on (descending, as Holdings'
    * columns start), the second what a second click flips to. Unlike "closest",
-   * "vs level" sorts by the signed percent, so above and below stay apart.
+   * "vs level" sorts by the signed percent, so above and below stay apart, and
+   * "ATRs" by the same gap in ATRs, which reads the same for a $1 and a $300 stock.
    * Rows with no value (never fired, no price) sort last either way.
    */
   const ALERT_HEADER_SORTS = {
     "vs level": ["vsLevelDesc", "vsLevelAsc"],
+    ATRs: ["vsAtrDesc", "vsAtrAsc"],
     "Last fired": ["recent", "leastRecent"],
   };
 
@@ -4855,7 +4861,7 @@
     const head = h(
       "tr",
       {},
-      ...["Symbol", "Condition", "Direction", "Level", "Price", "vs level", "Fired", "Last fired"].map((l) => {
+      ...["Symbol", "Condition", "Direction", "Level", "Price", "vs level", "ATRs", "Fired", "Last fired"].map((l) => {
         const pair = ALERT_HEADER_SORTS[l];
         if (!pair) return h("th", { text: l });
         const at = pair.indexOf(alertsFilter.sort);
@@ -4892,12 +4898,13 @@
         h("td", {}, money(a.level ?? a.movingLevel), a.level === null && a.movingLevel !== null ? h("span", { class: "tag", text: "moving" }) : null),
         h("td", { text: money(a.price) }),
         h("td", { text: pct(a.vsLevelPct) }),
+        h("td", { text: atrGap(a.vsLevelAtr), title: a.atr === null ? "No ATR yet" : `ATR ${money(a.atr)}` }),
         h("td", { text: a.triggerCount }),
         h("td", { text: a.lastTriggeredAt ? when(a.lastTriggeredAt) : "never" })
       )
     );
     if (body.length === 0) {
-      table.replaceChildren(h("tbody", {}, h("tr", {}, h("td", { class: "empty", colspan: "8", text: "No alerts match." }))));
+      table.replaceChildren(h("tbody", {}, h("tr", {}, h("td", { class: "empty", colspan: "9", text: "No alerts match." }))));
       renderAlphaRail(new Set());
       syncTableHead(table);
       return;

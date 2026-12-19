@@ -168,6 +168,10 @@ describe("reads", () => {
     expect(queue.find((r: { id: string }) => r.id === "rv0000a2")).toMatchObject({ symbol: "AA", suggestedLevel: 61 });
     const alerts = JSON.parse((await call("list_alerts", { symbol: "AA" })).text);
     expect(alerts.alerts[0].id).toBe("st000001");
+    // Furthest below its level in ATRs first: AA is 8.66 under 55 on an ATR of 1.8.
+    const byAtrs = JSON.parse((await call("list_alerts", { sort: "atrs" })).text);
+    expect(byAtrs.alerts[0]).toMatchObject({ symbol: "AA", vsLevelAtr: -4.8, atr: 1.8 });
+    expect(byAtrs.alerts.at(-1)).toMatchObject({ symbol: "NVDA", vsLevelAtr: null });
   });
 
   it("log in to a site behind basic auth, and never send that login to /api/ops", async () => {

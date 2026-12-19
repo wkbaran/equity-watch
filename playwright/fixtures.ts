@@ -92,6 +92,9 @@ export const VOLUME_ONLY: VolumeAlert = {
 
 export const FIXTURE_ALERTS = [STATIC, STATIC_WITH_VOLUME, TRAILING, MOVING_AVERAGE, VOLUME_ONLY];
 
+/** ATR(14) by symbol for the alert rows: AA sits -4.8 ATRs under its 55, MSFT 2.5 over its 400. */
+export const FIXTURE_ATRS = new Map([["AA", 1.8], ["MSFT", 8], ["TSLA", 9.68], ["SPY", 5]]);
+
 /** Published only inside vault.json, sealed with OPS_TOKEN. */
 export const HOLDINGS: HoldingsStore = {
   lots: [
