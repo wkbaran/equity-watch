@@ -4886,7 +4886,7 @@
             if (e.key === "Enter") open(a.id);
           },
         },
-        h("td", {}, symbolLink(a.symbol, a.chartUrl)),
+        h("td", {}, symbolLink(a.symbol, a.chartUrl), heldTag(a)),
         h("td", { class: "cond" }, a.condition, waitingTag(a), pendingTag(a.id)),
         h("td", { class: "dir", text: a.direction ? DIRECTION_LABEL[a.direction] ?? a.direction : "–" }),
         h("td", {}, money(a.level ?? a.movingLevel), a.level === null && a.movingLevel !== null ? h("span", { class: "tag", text: "moving" }) : null),

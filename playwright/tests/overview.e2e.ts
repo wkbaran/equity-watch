@@ -65,6 +65,27 @@ test("a recent trigger on a position carries a link to it, and one on anything e
   await expect(heldTag(triggerRow(page, MSFT_FIRE))).toHaveCount(0);
 });
 
+test("the Alerts view tags each held symbol's rows, and clicking the tag opens Holdings, not the alert", async ({ page }) => {
+  await page.goto("/#/alerts");
+  const row = (symbol: string) => page.locator("#alerts-table tbody tr", { has: page.locator(`td:first-child a:text-is("${symbol}")`) });
+  // AA and TSLA are held, locked or not: the tag comes from AlertRow.heldPosition.
+  for (const symbol of ["AA", "TSLA"]) {
+    const tag = row(symbol).locator("td:first-child a.tag.held");
+    await expect(tag).toHaveText("held");
+    await expect(tag).toHaveAttribute("href", `#/holdings/${symbol}`);
+    await expect(tag).toHaveAttribute("target", "equity-watch-holdings");
+  }
+  for (const symbol of ["MSFT", "SPY", "NVDA"]) {
+    await expect(row(symbol)).toHaveCount(1);
+    await expect(row(symbol).locator("a.tag.held")).toHaveCount(0);
+  }
+
+  const [holdingsTab] = await Promise.all([page.waitForEvent("popup"), row("AA").locator("a.tag.held").click()]);
+  await expect(page.locator("#drawer")).toBeHidden();
+  await holdingsTab.waitForLoadState();
+  expect(holdingsTab.url()).toMatch(/#\/holdings\/AA$/);
+});
+
 /**
  * The overview shows the last two trading days and folds the rest behind a
  * button. AA's first fire is five days old, which is past that cutoff on every
