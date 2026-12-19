@@ -583,6 +583,29 @@
       },
     },
     {
+      name: "list_auto_changes",
+      group: "read",
+      description:
+        "Changes made to alerts without anyone asking at the time, newest first, as the page's Log view lists them: a level that followed price once it was 4 ATRs behind (kind follow), and an alert moved or added for a purchase (purchase) or for a held position that had none (cover). Each names the symbol, the alert id where there is one (for get_alert), the level before (null for an added alert) and after, and a sentence saying why. The published log holds the last 30 days.",
+      inputSchema: object({
+        days: { type: "integer", minimum: 1, maximum: 30, description: "How many days back to include (default 7)." },
+        symbol: { type: "string", description: "Only changes to this symbol." },
+      }),
+      async run(api, args) {
+        const doc = await api.log();
+        if (!doc) return refuse("The change log couldn't be loaded.");
+        const days = Number.isInteger(args.days) ? Math.min(30, Math.max(1, args.days)) : 7;
+        const since = new Date(Date.now() - days * 86_400_000).toISOString();
+        const symbol = typeof args.symbol === "string" ? args.symbol.trim().toUpperCase() : "";
+        const changes = doc.changes.filter((c) => c.at >= since && (symbol === "" || c.symbol.toUpperCase() === symbol));
+        return say({
+          days,
+          count: changes.length,
+          changes: changes.map((c) => ({ at: c.at, kind: c.kind, symbol: c.symbol, alertId: c.alertId, from: c.from, to: c.to, text: c.text })),
+        });
+      },
+    },
+    {
       name: "get_pending_changes",
       group: "read",
       description:

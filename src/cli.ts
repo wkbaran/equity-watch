@@ -30,7 +30,7 @@ import {
 import { endedOnFiredSide, entryDirection, reversalOf, reversionWindowFor, sideOf } from "./alerts/reversion.js";
 import { currentAtrs, loadAtrStore, refreshAtrs, saveAtrStore, type AtrStore } from "./alerts/symbolAtr.js";
 import { followLevels } from "./alerts/follow.js";
-import { appendAutoChanges, newAutoChange } from "./alerts/autoLog.js";
+import { appendAutoChanges, loadAutoChanges, newAutoChange, recentAutoChanges } from "./alerts/autoLog.js";
 import { applyQueueRules, compareRanked, dismissWithSnooze, driftText, queueRank, queueSettings, snoozeText } from "./alerts/queueRules.js";
 import { DEFAULT_TOUCH_MARGIN_PCT, describeMaAlert, type DailyHistoryResolver } from "./alerts/maEngine.js";
 import { describeAlertCondition, describeVolumeCondition } from "./alerts/describe.js";
@@ -2683,12 +2683,16 @@ async function cmdDashboard(opts: DashboardOpts): Promise<void> {
   // The fingerprint ignores price-derived fields, so it can be taken from a
   // quote-less build: a run with nothing new exits here without spending a
   // single quote request, which is what makes a tight cron interval affordable.
+  // Recent automatic changes, for the Log view. Read once, so both fingerprints see the same list.
+  const autoLog = recentAutoChanges(loadAutoChanges(), new Date());
+
   if (opts.publish && opts.skipUnchanged) {
     const quoteless = build(new Map());
     const fingerprint = siteFingerprint(
       siteDocument(quoteless, siteOptions, ops),
       buildAlertRows(alerts, new Map(), ignored, exchanges, heldSymbols, alertAtrs),
-      vaultToken === null ? null : vaultContents(quoteless, holdings, spreadStops, ordersForPage())
+      vaultToken === null ? null : vaultContents(quoteless, holdings, spreadStops, ordersForPage()),
+      autoLog
     );
     const decision = shouldPublish(loadPublishState(), fingerprint, new Date(), opts.maxStaleMinutes, ops.nextCheckAt);
     if (!decision.publish) {
@@ -2740,7 +2744,7 @@ async function cmdDashboard(opts: DashboardOpts): Promise<void> {
   const alertRows = buildAlertRows(alerts, quotes, ignored, exchanges, heldSymbols, alertAtrs);
   const vault = vaultToken === null ? null : vaultContents(dashboard, holdings, spreadStops, ordersForPage());
   if (siteDir !== undefined) {
-    writeSite(siteDir, dashboard, siteOptions, alertRows, ops, vault === null ? null : sealVault(vault, vaultToken!));
+    writeSite(siteDir, dashboard, siteOptions, alertRows, ops, vault === null ? null : sealVault(vault, vaultToken!), autoLog);
     console.log(`Wrote site to ${siteDir}/${siteOptions.holdings ? "" : " (holdings excluded; set web.holdings in the config to include)"}`);
   }
 
@@ -2748,7 +2752,7 @@ async function cmdDashboard(opts: DashboardOpts): Promise<void> {
     const plan = await publishSite({ localDir: siteDir });
     console.log(`Published: ${plan.upload.length} uploaded, ${plan.remove.length} deleted, ${plan.unchanged} unchanged.`);
     mkdirSync(dirname(PUBLISH_STATE_PATH), { recursive: true });
-    const state: PublishState = { fingerprint: siteFingerprint(siteDashboard, alertRows, vault), publishedAt: siteDashboard.generatedAt };
+    const state: PublishState = { fingerprint: siteFingerprint(siteDashboard, alertRows, vault, autoLog), publishedAt: siteDashboard.generatedAt };
     writeFileSync(PUBLISH_STATE_PATH, JSON.stringify(state, null, 2));
   }
 }

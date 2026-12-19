@@ -19,6 +19,7 @@
  *     `confirm`), so SiteApi has none of its own.
  */
 
+import type { AutoChange } from "../alerts/autoLog.js";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
@@ -181,6 +182,14 @@ export class SiteApi {
           return await this.getJson<{ generatedAt?: string; alerts: AlertRow[] }>("alerts.json");
         } catch (err) {
           this.log(`equity-watch mcp: couldn't load alerts.json (${errorText(err)})`);
+          return null;
+        }
+      },
+      log: async () => {
+        try {
+          return await this.getJson<{ generatedAt?: string; changes: AutoChange[] }>("log.json");
+        } catch (err) {
+          this.log(`equity-watch mcp: couldn't load log.json (${errorText(err)})`);
           return null;
         }
       },

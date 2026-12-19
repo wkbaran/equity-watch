@@ -110,7 +110,7 @@ async function connect(over: Partial<McpOptions> = {}, answer: Answer = "none", 
   return { client, names, call, asked, api };
 }
 
-const READS = ["get_alert", "get_chart_url", "get_overview", "get_pending_changes", "list_alerts", "list_revisit_queue"];
+const READS = ["get_alert", "get_chart_url", "get_overview", "get_pending_changes", "list_alerts", "list_auto_changes", "list_revisit_queue"];
 const WRITES = ["add_alert", "apply_revisit", "dismiss_revisit", "edit_alert", "relevel_revisit", "remove_alert"];
 
 describe("what the server offers", () => {
@@ -195,6 +195,16 @@ describe("reads", () => {
     expect(JSON.parse((await call("get_overview")).text).summary.liveAlerts).toBeGreaterThan(0);
     await call("dismiss_revisit", { revisitId: "rv0000a2" });
     expect(seen.find((s) => s.path === "/api/ops")?.authorization).toBe(`Bearer ${OPS_TOKEN}`);
+  });
+
+  it("list_auto_changes reads the Log, newest first, by days and symbol", async () => {
+    const { call } = await connect();
+    const week = JSON.parse((await call("list_auto_changes", {})).text);
+    expect(week.days).toBe(7);
+    expect(week.changes.map((c: { symbol: string }) => c.symbol)).toEqual(["MSFT", "AA", "TSLA", "SPY"]);
+    expect(week.changes[0]).toMatchObject({ kind: "follow", from: 400, to: 372.5 });
+    expect(JSON.parse((await call("list_auto_changes", { days: 1 })).text).count).toBe(2);
+    expect(JSON.parse((await call("list_auto_changes", { symbol: "tsla" })).text).changes).toMatchObject([{ kind: "cover", from: null, to: 280 }]);
   });
 
   it("get_chart_url links a dark chart, with the exchange the dashboard knows, one given, or none", async () => {

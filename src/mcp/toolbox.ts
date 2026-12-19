@@ -13,6 +13,7 @@
  * reason src/web/site.ts resolves its assets that way.
  */
 
+import type { AutoChange } from "../alerts/autoLog.js";
 import type { OpResult } from "../ops/apply.js";
 import type { AlertRow } from "../web/alertsPage.js";
 import type { SiteDocument } from "../web/site.js";
@@ -63,6 +64,7 @@ export interface ToolApi {
   dashboard(): SiteDocument | null;
   loaded(): Promise<unknown>;
   alerts(): Promise<{ generatedAt?: string; alerts: AlertRow[] } | null>;
+  log(): Promise<{ generatedAt?: string; changes: AutoChange[] } | null>;
   vault(): VaultContents | null;
   canEdit(): boolean;
   canEditHoldings(): boolean;

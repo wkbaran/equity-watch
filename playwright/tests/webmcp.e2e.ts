@@ -52,7 +52,7 @@ async function openUnlocked(page: Page) {
   await expect.poll(() => toolNames(page)).toContain("add_alert");
 }
 
-const READS = ["get_alert", "get_chart_url", "get_overview", "get_pending_changes", "list_alerts", "list_revisit_queue"];
+const READS = ["get_alert", "get_chart_url", "get_overview", "get_pending_changes", "list_alerts", "list_auto_changes", "list_revisit_queue"];
 const WRITES = ["add_alert", "apply_revisit", "dismiss_revisit", "edit_alert", "relevel_revisit", "remove_alert"];
 const HOLDINGS = [
   "add_lot",
@@ -174,6 +174,12 @@ test.describe("reads", () => {
     await page.goto("/#/");
     expect(json(await callTool(page, "get_chart_url", { symbol: "MSFT" })).url).toBe("https://www.tradingview.com/chart/?symbol=NASDAQ%3AMSFT&theme=dark");
     expect(json(await callTool(page, "get_chart_url", { symbol: "AA" })).exchange).toBeNull();
+  });
+
+  test("list_auto_changes reads the Log the page shows", async ({ page }) => {
+    await page.goto("/#/");
+    const log = json(await callTool(page, "list_auto_changes", { days: 1 }));
+    expect(log.changes.map((c: any) => [c.symbol, c.kind])).toEqual([["MSFT", "follow"], ["AA", "purchase"]]);
   });
 
   test("a read called before the first dashboard.json arrives waits for it", async ({ page }) => {

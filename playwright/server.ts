@@ -34,7 +34,7 @@ import type { Quote } from "../src/providers/schwab.js";
 import { buildAlertRows } from "../src/web/alertsPage.js";
 import { SITE_ASSETS, siteDocument } from "../src/web/site.js";
 import { sealVault, vaultContents } from "../src/web/vault.js";
-import { FIXTURE_ALERTS, FIXTURE_ATRS, FIXTURE_PROFILES, FIXTURE_REVISITS, FIXTURE_SPREAD_STOPS, HOLDINGS, OPS_TOKEN, PRICES, SPREAD_BOOK_URL } from "./fixtures.js";
+import { FIXTURE_ALERTS, FIXTURE_ATRS, FIXTURE_AUTO_LOG, FIXTURE_PROFILES, FIXTURE_REVISITS, FIXTURE_SPREAD_STOPS, HOLDINGS, OPS_TOKEN, PRICES, SPREAD_BOOK_URL } from "./fixtures.js";
 
 const PORT = Number(process.env.PW_PORT ?? 4178);
 const WEB_DIR = fileURLToPath(new URL("../web/", import.meta.url));
@@ -137,6 +137,7 @@ function documents() {
     }),
     "alerts.json": { generatedAt: dashboard.generatedAt, alerts: buildAlertRows(FIXTURE_ALERTS, quotes, new Set(), new Map(), heldSymbols, FIXTURE_ATRS) },
     "vault.json": sealVault(vaultContents(dashboard, holdings, FIXTURE_SPREAD_STOPS), OPS_TOKEN),
+    "log.json": { generatedAt: dashboard.generatedAt, changes: FIXTURE_AUTO_LOG },
   };
 }
 
@@ -206,7 +207,7 @@ createServer(async (req, res) => {
     cadence = { ...DEFAULT_CADENCE };
     return send(200, { reset: true });
   }
-  if (path === "dashboard.json" || path === "alerts.json" || path === "vault.json") return send(200, documents()[path]);
+  if (path === "dashboard.json" || path === "alerts.json" || path === "vault.json" || path === "log.json") return send(200, documents()[path]);
   if (path === "orders.json") return watcherQuotes.length > 0 ? send(200, sealVault({ results: [], quotes: watcherQuotes } as never, OPS_TOKEN)) : send(404, { error: "Not found" });
   if (SITE_ASSETS.includes(path)) {
     return send(200, await readFile(join(WEB_DIR, path)), TYPES[path.split(".").pop() ?? ""] ?? "application/octet-stream");

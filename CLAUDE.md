@@ -1939,6 +1939,12 @@ tied and the queue was oldest-first. Things that look simplifiable and aren't:
   and each alert `holdings cover` moves or adds, is appended to `auto.log.jsonl`
   (`autoLog.ts`) for the page's Log view; its text is published, so it names levels
   and never a purchase price.
+- **The Log view reads `log.json`, written with the site** (`writeSite`'s last
+  argument, the last 30 days of `auto.log.jsonl`). It is in the fingerprint only when
+  non-empty, so a site with no automatic changes hashes as it did before the Log
+  existed and the deploy didn't force a publish. The page re-reads it on every poll
+  (it is small) for the rail's count of today's changes, and treats a 404 as an empty
+  log, since a site published before it has none. `list_auto_changes` is its tool.
 - **A dismissal is a wait, never an end** (the user's rule, 2026-10-23: alerts are
   never disarmed). Absent `snoozeDays` (every dismissal before that date) waits the
   default; there is no "never" in the validator, page or tools. Only `null` settles

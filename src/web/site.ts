@@ -9,6 +9,7 @@
  * this page, and eventually the Kindle display).
  */
 
+import type { AutoChange } from "../alerts/autoLog.js";
 import { createHash } from "node:crypto";
 import { copyFileSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -17,6 +18,9 @@ import type { Dashboard } from "../dashboard.js";
 import type { OpResult } from "../ops/apply.js";
 import type { AlertRow } from "./alertsPage.js";
 import { VAULT_FILE, type VaultContents, type VaultDocument } from "./vault.js";
+
+/** The Log view's document: recent automatic changes to the alerts (src/alerts/autoLog.ts). */
+export const LOG_FILE = "log.json";
 
 /** Static assets copied verbatim into the site directory. */
 export const SITE_ASSETS = ["index.html", "app.js", "palette.js", "sw.js", "webmcp.js"];
@@ -153,7 +157,9 @@ export function writeSite(
   options: SiteOptions,
   alerts: AlertRow[],
   ops: OpsPublishState = NO_OPS,
-  vault: VaultDocument | null = null
+  vault: VaultDocument | null = null,
+  /** Recent automatic changes (src/alerts/autoLog.ts), for the Log view. */
+  log: AutoChange[] = []
 ): void {
   mkdirSync(dir, { recursive: true });
   for (const name of SITE_ASSETS) {
@@ -161,6 +167,7 @@ export function writeSite(
   }
   writeFileSync(join(dir, "dashboard.json"), JSON.stringify(siteDocument(dashboard, options, ops)));
   writeFileSync(join(dir, "alerts.json"), JSON.stringify({ generatedAt: dashboard.generatedAt, alerts }));
+  writeFileSync(join(dir, LOG_FILE), JSON.stringify({ generatedAt: dashboard.generatedAt, changes: log }));
   if (vault !== null) {
     writeFileSync(join(dir, VAULT_FILE), JSON.stringify(vault));
   } else {
@@ -237,8 +244,9 @@ export function dashboardFingerprint(d: Dashboard): string {
  * the vault's plaintext. Same rules. The vault's ciphertext changes with every
  * seal (a fresh IV), so hashing it would publish on every run.
  */
-export function siteFingerprint(doc: SiteDocument, alerts: AlertRow[], vault: VaultContents | null = null): string {
-  return stableHash(vault === null ? { doc, alerts } : { doc, alerts, vault });
+export function siteFingerprint(doc: SiteDocument, alerts: AlertRow[], vault: VaultContents | null = null, log: AutoChange[] = []): string {
+  // Each part only when present, so a site without one hashes as it did before it existed.
+  return stableHash({ doc, alerts, ...(vault === null ? {} : { vault }), ...(log.length === 0 ? {} : { log }) });
 }
 
 export interface PublishState {

@@ -5,7 +5,8 @@ import { afterEach, describe, expect, it } from "vitest";
 import { buildDashboard } from "../src/dashboard.js";
 import { emptyHoldingsStore } from "../src/holdings/models.js";
 import { planSync } from "../src/web/publish.js";
-import { SITE_ASSETS, shouldPublish, writeSite } from "../src/web/site.js";
+import { SITE_ASSETS, shouldPublish, siteDocument, siteFingerprint, writeSite } from "../src/web/site.js";
+import { newAutoChange } from "../src/alerts/autoLog.js";
 
 const NOW = new Date("2026-09-12T12:00:00.000Z");
 
@@ -69,10 +70,21 @@ describe("writeSite", () => {
     dir = mkdtempSync(join(tmpdir(), "site-"));
     const d = buildDashboard({ alerts: [], revisits: [], holdings: emptyHoldingsStore(), quotes: new Map(), now: NOW });
     writeSite(dir, d, { holdings: false }, []);
-    expect(readdirSync(dir).sort()).toEqual([...SITE_ASSETS, "dashboard.json", "alerts.json"].sort());
+    expect(readdirSync(dir).sort()).toEqual([...SITE_ASSETS, "dashboard.json", "alerts.json", "log.json"].sort());
+    expect(JSON.parse(readFileSync(join(dir, "log.json"), "utf-8"))).toEqual({ generatedAt: NOW.toISOString(), changes: [] });
     expect(JSON.parse(readFileSync(join(dir, "alerts.json"), "utf-8"))).toEqual({ generatedAt: NOW.toISOString(), alerts: [] });
     const published = JSON.parse(readFileSync(join(dir, "dashboard.json"), "utf-8"));
     expect(published.generatedAt).toBe(NOW.toISOString());
     expect(published.site).toEqual({ holdings: false });
+  });
+});
+
+describe("the Log in the publish fingerprint", () => {
+  it("publishes on a new automatic change, and an empty log hashes as a site without one did", () => {
+    const d = buildDashboard({ alerts: [], revisits: [], holdings: emptyHoldingsStore(), quotes: new Map(), now: NOW });
+    const doc = siteDocument(d, { holdings: false });
+    const change = newAutoChange({ kind: "follow", symbol: "IBM", alertId: "a1", from: 100, to: 93, text: "Followed price down: 100 → 93." }, NOW);
+    expect(siteFingerprint(doc, [], null, [])).toBe(siteFingerprint(doc, []));
+    expect(siteFingerprint(doc, [], null, [change])).not.toBe(siteFingerprint(doc, []));
   });
 });

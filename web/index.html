@@ -317,6 +317,16 @@
   .approach-row { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; padding: 3px 1.25rem; font-size: 0.88rem; }
   .approach-dist { min-width: 4.5rem; text-align: right; color: var(--sub); }
 
+  /* ---- log --------------------------------------------------------- */
+  .log-note { margin: 0 0 0.75rem; }
+  .log-day + .log-day { margin-top: 0.6rem; }
+  .log-day summary { display: flex; gap: 0.6rem; align-items: baseline; }
+  .log-day summary .day { color: var(--ink); font-weight: 700; }
+  .log-row { display: grid; grid-template-columns: 4.5rem 4.5rem 7.5rem 1fr; gap: 0.75rem; align-items: baseline; padding: 0.45rem 1.25rem; font-size: 0.88rem; border-top: 1px solid var(--line); }
+  .log-row .time { color: var(--muted); }
+  .log-row .text { color: var(--sub); }
+  @media (max-width: 640px) { .log-row { grid-template-columns: 4rem 4rem 1fr; row-gap: 0.2rem; } .log-row .text { grid-column: 1 / -1; } }
+
   /* ---- tables ------------------------------------------------------ */
   .table-wrap { overflow-x: auto; }
   table { border-collapse: collapse; width: 100%; }
@@ -761,6 +771,7 @@
     <a href="#/" data-nav="overview"><span>Overview</span></a>
     <a href="#/queue" data-nav="queue"><span>Revisit queue</span> <span id="nav-queue-count" class="nav-count"></span></a>
     <a href="#/alerts" data-nav="alerts"><span>Alerts</span> <span id="nav-alerts-count" class="nav-count"></span></a>
+    <a href="#/log" data-nav="log"><span>Log</span> <span id="nav-log-count" class="nav-count"></span></a>
     <a href="#/holdings" data-nav="holdings" id="nav-holdings" hidden><span>Holdings</span> <span id="nav-holdings-count" class="nav-count"></span></a>
   </nav>
   <span id="updated" class="meta">loading…</span>
@@ -846,6 +857,12 @@
     </div>
   </section>
 
+
+  <section id="view-log" hidden>
+    <div class="section-header"><h2 class="section-title">Log</h2><span id="log-count" class="section-count"></span></div>
+    <p class="note log-note">Changes made to alerts without anyone asking at the time: levels that followed price once they were 4 ATRs behind it, and alerts moved or added for a purchase. The last 30 days.</p>
+    <div id="log"></div>
+  </section>
   <section id="view-alerts" hidden>
     <div class="section-header"><h2 class="section-title">Alerts</h2><span id="alerts-status" class="section-count"></span></div>
     <div class="toolbar">

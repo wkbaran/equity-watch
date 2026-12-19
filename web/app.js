@@ -506,6 +506,10 @@
         await ensureAlerts(true);
         return alertsDoc;
       },
+      log: async () => {
+        await ensureLog(true);
+        return logDoc;
+      },
       vault: () => vaultData,
       canEdit,
       canEditHoldings,
@@ -4682,6 +4686,83 @@
     renderDrawer(parseRoute().drawer);
   }
 
+  // ---- log view -------------------------------------------------------------
+
+  // log.json: the changes made to alerts without anyone asking at the time
+  // (src/alerts/autoLog.ts), newest first. Small, so every poll re-reads it,
+  // which keeps the rail's count of today's changes current on every view.
+  let logDoc = null;
+  let logPromise = null;
+  // Days whose accordion someone opened or closed, so a poll's re-render
+  // keeps them that way. Unset days follow the rule: today open, the rest shut.
+  const logToggled = new Map();
+
+  const LOG_KINDS = { follow: "followed price", purchase: "purchase", cover: "new position" };
+  const logDay = (iso) => new Date(iso).toLocaleDateString("en-CA");
+
+  function ensureLog(force = false) {
+    if (logPromise && !force) return logPromise;
+    logPromise = fetch("log.json", { cache: "no-store" })
+      .then((resp) => {
+        // A site published before the Log existed has no log.json: an empty log, not an error.
+        if (resp.status === 404) return { changes: [] };
+        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+        return resp.json();
+      })
+      .then((doc) => {
+        logDoc = doc;
+        renderLog();
+      })
+      .catch((err) => {
+        logPromise = null;
+        $("log").replaceChildren(h("p", { class: "empty", text: `Couldn't load log.json (${err.message}).` }));
+      });
+    return logPromise;
+  }
+
+  function renderLog() {
+    const changes = logDoc?.changes ?? [];
+    const today = localToday();
+    const todays = changes.filter((c) => logDay(c.at) === today).length;
+    $("nav-log-count").textContent = todays > 0 ? String(todays) : "";
+    $("log-count").textContent = changes.length > 0 ? String(changes.length) : "";
+    if (changes.length === 0) {
+      $("log").replaceChildren(h("p", { class: "empty card", text: "No automatic changes in the last 30 days." }));
+      return;
+    }
+    const days = new Map();
+    for (const c of changes) {
+      const day = logDay(c.at);
+      if (!days.has(day)) days.set(day, []);
+      days.get(day).push(c);
+    }
+    const sections = [...days.entries()].map(([day, rows]) => {
+      const label = day === today ? "Today" : new Date(rows[0].at).toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" });
+      const open = logToggled.has(day) ? logToggled.get(day) : day === today;
+      const details = h(
+        "details",
+        { class: "card log-day", "data-day": day, open },
+        h("summary", {}, h("span", { class: "day", text: label }), h("span", { text: `${rows.length} change${rows.length === 1 ? "" : "s"}` })),
+        rows.map(logRow)
+      );
+      details.addEventListener("toggle", () => logToggled.set(day, details.open));
+      return details;
+    });
+    $("log").replaceChildren(...sections);
+  }
+
+  function logRow(c) {
+    const time = new Date(c.at).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+    return h(
+      "div",
+      { class: "log-row" },
+      h("span", { class: "time", text: time }),
+      h("span", {}, symbolLink(c.symbol)),
+      h("span", {}, h("span", { class: "tag", text: LOG_KINDS[c.kind] ?? c.kind })),
+      h("span", { class: "text" }, c.text, c.alertId ? [" ", h("a", { href: `#/alert/${encodeURIComponent(c.alertId)}`, text: "Alert" })] : null)
+    );
+  }
+
   // ---- alerts view ----------------------------------------------------------
 
   function ensureAlerts(force = false) {
@@ -5454,7 +5535,7 @@
   // ---- routing --------------------------------------------------------------
 
   // Views with their own hash; anything unrecognized is the overview.
-  const BASE_VIEWS = ["queue", "alerts", "holdings"];
+  const BASE_VIEWS = ["queue", "alerts", "holdings", "log"];
 
   function parseRoute() {
     const [view, id, action] = location.hash.replace(/^#\/?/, "").split("/");
@@ -5498,6 +5579,7 @@
     // holdings view needs it to know which positions have no alert to cover.
     if (baseView === "alerts" || baseView === "holdings" || route.drawer) ensureAlerts();
     if (baseView === "alerts") renderAlerts();
+    if (baseView === "log") ensureLog();
     if (baseView === "holdings") renderHoldingsView();
     renderDrawer(route.drawer);
   }
@@ -5642,6 +5724,8 @@
     // Re-read on every poll: the vault is republished alongside the results, and prices move.
     refreshVault();
     if (baseView === "alerts" || baseView === "holdings" || parseRoute().drawer) ensureAlerts(true);
+    // Every poll, not only on the Log view: the rail counts today's changes.
+    ensureLog(true);
   }
 
   document.addEventListener("visibilitychange", () => {

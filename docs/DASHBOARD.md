@@ -172,6 +172,15 @@ number as the rail and the overview tile.
   One row per kind, above: the static alert carries an **edit pending** tag, the
   moving-average and trailing rows show their level as **moving**, and the volume
   alert has no level or direction to show at all.
+- **Log** — every change made to the alerts without anyone asking at the time, from
+  `log.json` (the last 30 days of `auto.log.jsonl`, src/alerts/autoLog.ts): a level
+  that followed price once it was 4 ATRs behind (docs/ALERTS.md "Levels that follow
+  price"), and the alert `holdings cover` moved or added for a purchase or for a held
+  position with none. One accordion per day, today open and the rest collapsed; a day
+  you open or close stays that way through a poll. Each row has the time, symbol, kind,
+  the sentence the worker wrote, and a link to the alert. The rail counts today's
+  changes. Read publicly like `alerts.json`, so a row names levels and never a purchase
+  price. A new entry moves the publish fingerprint, so it goes out at the next check.
 - **Holdings** — positions, lots, and stops, decrypted from `vault.json` in the
   browser. Only present once editing is unlocked. Each stop has *Edit* and
   *Remove*.
@@ -320,7 +329,7 @@ and shows no extra control.
 
 | Tools | Registered when | What they do |
 |---|---|---|
-| `get_overview`, `list_revisit_queue`, `list_alerts`, `get_alert`, `get_chart_url`, `get_pending_changes` | always | Read `dashboard.json` and `alerts.json`. Public data only. |
+| `get_overview`, `list_revisit_queue`, `list_alerts`, `get_alert`, `get_chart_url`, `get_pending_changes`, `list_auto_changes` | always | Read `dashboard.json`, `alerts.json` and `log.json`. Public data only. |
 | `add_alert`, `edit_alert`, `remove_alert`, `dismiss_revisit`, `relevel_revisit`, `apply_revisit` | editing is unlocked | Queue the matching op. |
 | `list_positions`, `get_position`, `get_stories`, `add_lot`, `edit_lot`, `sell_shares`, `remove_lot`, `remove_position`, `add_stop`, `edit_stop`, `remove_stop`, `cover_position` | editing is unlocked, the vault is open **and** "Agents may see holdings" is ticked | Read the decrypted vault; queue holdings ops. |
 

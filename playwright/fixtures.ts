@@ -5,6 +5,7 @@
  * the local server and the specs, so it must stay free of side effects.
  */
 
+import type { AutoChange } from "../src/alerts/autoLog.js";
 import type { MaAlert, StaticAlert, TrailingAlert, VolumeAlert } from "../src/alerts/models.js";
 import { scoreRevisit, type RevisitEntry } from "../src/alerts/revisit.js";
 import type { CompanyInfo } from "../src/dashboard.js";
@@ -312,3 +313,16 @@ export const FIXTURE_SPREAD_STOPS: SpreadStopsStore = {
     },
   ],
 };
+
+/**
+ * Automatic changes for the Log view: two today, so today's day holds more
+ * than one, and one each on two earlier days, which start collapsed. Invented
+ * levels, as src/alerts/autoLog.ts writes them.
+ */
+const minutesAgo = (m: number) => new Date(Date.now() - m * 60_000).toISOString();
+export const FIXTURE_AUTO_LOG: AutoChange[] = [
+  { id: "log00001", at: minutesAgo(2), kind: "follow", symbol: "MSFT", alertId: STATIC_WITH_VOLUME.id, from: 400, to: 372.5, text: "Followed price down: 400 → 372.5. Price 355 was 5.6 ATRs under the level (ATR 8); 1.5 ATR above price, rounded up to $2.50." },
+  { id: "log00002", at: minutesAgo(3), kind: "purchase", symbol: "AA", alertId: STATIC.id, from: 61, to: 48.5, text: "Moved for a purchase: 61 → 48.5." },
+  { id: "log00003", at: daysAgo(2), kind: "cover", symbol: "TSLA", alertId: null, from: null, to: 280, text: "Added a starting alert at 280 for a held position that had none." },
+  { id: "log00004", at: daysAgo(6), kind: "follow", symbol: "SPY", alertId: null, from: 640, to: 612, text: "Followed price down: 640 → 612. Price 597 was 8.6 ATRs under the level (ATR 5); 1.5 ATR above price, rounded up to $1." },
+];
