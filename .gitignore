@@ -15,6 +15,8 @@ history/
 /spread-stops.json
 # Results of changes applied from the dashboard; also what makes a redelivered op a no-op.
 /ops.log.jsonl
+# Changes made to alerts without anyone asking at the time (src/alerts/autoLog.ts): the Log view.
+/auto.log.jsonl
 
 # Real exports. The trimmed/anonymized stand-ins under tests/fixtures/ are
 # deliberately NOT covered by these root-anchored patterns.

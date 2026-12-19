@@ -9,6 +9,7 @@ import { addLot } from "../src/holdings/engine.js";
 import type { HoldingsStore, PendingPurchase } from "../src/holdings/models.js";
 import {
   applyPendingPurchases,
+  purchaseAutoChanges,
   purchaseClosure,
   purchaseLevel,
   purchaseTarget,
@@ -274,5 +275,17 @@ describe("new lots record a purchase", () => {
     expect(result.ok).toBe(true);
     expect(result.message).not.toMatch(/\d/);
     expect(loadHoldingsStore(holdingsFile).pendingPurchases?.[0]).toMatchObject({ symbol: "NVDA", price: 120.5 });
+  });
+});
+
+describe("purchaseAutoChanges", () => {
+  const before = { kind: "static", id: "a1", level: 55 } as StaticAlert;
+  it("logs a move or an add by level only, and nothing for a refusal or a wait", () => {
+    const moved = purchaseAutoChanges({ symbol: "AA", status: "applied", result: { action: "moved", level: 48.4, before, alert: { ...before, level: 48.4 }, replaced: null } });
+    expect(moved).toMatchObject([{ kind: "purchase", symbol: "AA", alertId: "a1", from: 55, to: 48.4, text: "Moved for a purchase: 55 → 48.4." }]);
+    const added = purchaseAutoChanges({ symbol: "AA", status: "applied", result: { action: "created", level: 48.4, alert: { ...before, level: 48.4 }, replaced: null } });
+    expect(added[0].text).toBe("Added an alert at 48.4 for a purchase.");
+    expect(purchaseAutoChanges({ symbol: "AA", status: "applied", result: { action: "rejected", level: 48.4, reason: "x" } })).toEqual([]);
+    expect(purchaseAutoChanges({ symbol: "AA", status: "kept", reason: "no quote" })).toEqual([]);
   });
 });

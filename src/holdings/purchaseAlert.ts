@@ -27,6 +27,7 @@
  * underwater position, but now on every buy (docs/ARCHITECTURE.md).
  */
 
+import { newAutoChange, type AutoChange } from "../alerts/autoLog.js";
 import { describeAlertCondition } from "../alerts/describe.js";
 import { addAlert, editAlert, type MarketData } from "../alerts/engine.js";
 import type { Alert, StaticAlert } from "../alerts/models.js";
@@ -239,4 +240,22 @@ export function describePendingOutcome(o: PendingOutcome): string {
     case "kept":
       return `${o.symbol}: purchase alert waits for the next run (${o.reason}).`;
   }
+}
+
+/**
+ * The Log view's record of a purchase's alert (autoLog.ts): a move or an add.
+ * Names the level only, never the purchase price: the log is published.
+ */
+export function purchaseAutoChanges(o: PendingOutcome, now: Date = new Date()): AutoChange[] {
+  if (o.status !== "applied" || o.result.action === "rejected") return [];
+  const r = o.result;
+  if (r.action === "moved") {
+    return [
+      newAutoChange(
+        { kind: "purchase", symbol: o.symbol, alertId: r.alert.id, from: r.before.level, to: r.level, text: `Moved for a purchase: ${r.before.level} → ${r.level}.` },
+        now
+      ),
+    ];
+  }
+  return [newAutoChange({ kind: "purchase", symbol: o.symbol, alertId: r.alert.id, from: null, to: r.level, text: `Added an alert at ${r.level} for a purchase.` }, now)];
 }

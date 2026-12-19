@@ -29,6 +29,8 @@ import {
 } from "./alerts/models.js";
 import { endedOnFiredSide, entryDirection, reversalOf, reversionWindowFor, sideOf } from "./alerts/reversion.js";
 import { currentAtrs, loadAtrStore, refreshAtrs, saveAtrStore, type AtrStore } from "./alerts/symbolAtr.js";
+import { followLevels } from "./alerts/follow.js";
+import { appendAutoChanges, newAutoChange } from "./alerts/autoLog.js";
 import { applyQueueRules, compareRanked, dismissWithSnooze, driftText, queueRank, queueSettings, snoozeText } from "./alerts/queueRules.js";
 import { DEFAULT_TOUCH_MARGIN_PCT, describeMaAlert, type DailyHistoryResolver } from "./alerts/maEngine.js";
 import { describeAlertCondition, describeVolumeCondition } from "./alerts/describe.js";
@@ -50,7 +52,7 @@ import { queueStopOuts, stopOutEntries } from "./alerts/stopOuts.js";
 import { addLot, addStop, checkHoldings, fillStopAtrs } from "./holdings/engine.js";
 import { fillFireAtrs } from "./alerts/fireAtr.js";
 import { coverCandidates, coverLevel } from "./holdings/cover.js";
-import { applyPendingPurchases, describePendingOutcome, purchaseClosure, purchaseLevel, purchaseTarget } from "./holdings/purchaseAlert.js";
+import { applyPendingPurchases, describePendingOutcome, purchaseAutoChanges, purchaseClosure, purchaseLevel, purchaseTarget } from "./holdings/purchaseAlert.js";
 import { computeBasis, heldSymbolsOf, type HoldingsStore, type Sale } from "./holdings/models.js";
 import { ConsoleHoldingsNotifier } from "./holdings/notify.js";
 import { writeHoldingsAlertReport } from "./holdings/report.js";
@@ -1325,12 +1327,23 @@ async function cmdAlertCheck(opts: AlertCheckOpts): Promise<void> {
   // Each alert's gap in ATRs, for the Alerts page and the drift rule. After the fires, so a
   // check's own quotes and bars go out first.
   const atrStore = await refreshAlertAtrs(opts, alerts, ignored, now);
+  const settings = queueSettings(config);
+  const atrs = currentAtrs(atrStore, marketDate(now));
+  const held = heldSymbolsOf(loadHoldingsStore(opts.holdingsFile));
+  // Levels far enough behind follow price on their own (follow.ts), on regular
+  // prices only like the queue rules, and before them, so an alert that moved
+  // isn't also raised as a drift.
+  const followed = followLevels(alerts, [...stored, ...revisits], regularPrices, atrs, held, ignored, now, settings);
+  for (const line of followed.lines) {
+    console.log(line);
+  }
+  if (followed.changes.length > 0) {
+    saveAlerts(opts.alertsFile, alerts);
+    appendAutoChanges(followed.changes);
+  }
   // After the fires, so a fire this check is new, can be accelerating, and
   // closes its alert's drift.
-  const queue = applyQueueRules([...stored, ...revisits], alerts, regularPrices, now, queueSettings(config), ignored, {
-    atrs: currentAtrs(atrStore, marketDate(now)),
-    held: heldSymbolsOf(loadHoldingsStore(opts.holdingsFile)),
-  });
+  const queue = applyQueueRules([...stored, ...revisits], alerts, regularPrices, now, settings, ignored, { atrs, held });
   for (const line of queue.lines) {
     console.log(line);
   }
@@ -1339,7 +1352,7 @@ async function cmdAlertCheck(opts: AlertCheckOpts): Promise<void> {
   const withAtr = await fillRevisitAtrs(opts, [...stored, ...revisits]);
   // Follow-ups and the queue rules change stored entries in place, so saving
   // the loaded array carries them.
-  if (revisits.length > 0 || updatedRevisits.length > 0 || queue.created.length > 0 || queue.changed.length > 0 || withAtr.length > 0) {
+  if (revisits.length > 0 || updatedRevisits.length > 0 || queue.created.length > 0 || queue.changed.length > 0 || withAtr.length > 0 || followed.closed.length > 0) {
     saveRevisits(opts.revisitsFile, [...stored, ...revisits, ...queue.created]);
   }
   console.log(
@@ -2003,6 +2016,7 @@ async function cmdHoldingsCover(opts: HoldingsCoverOpts): Promise<void> {
     } else {
       for (const o of await applyPendingPurchases(opts.holdingsFile, opts.alertsFile, buildMarketData(opts), ignored)) {
         console.log(`  ${describePendingOutcome(o)}`);
+        appendAutoChanges(purchaseAutoChanges(o));
         // Moving the alert is acting on the symbol, like the same edit from the page.
         const closure = o.status === "applied" ? purchaseClosure(o.result) : null;
         if (closure !== null) {
@@ -2057,6 +2071,16 @@ async function cmdHoldingsCover(opts: HoldingsCoverOpts): Promise<void> {
       failed++;
       continue;
     }
+    appendAutoChanges([
+      newAutoChange({
+        kind: "cover",
+        symbol,
+        alertId: result.added?.id ?? null,
+        from: null,
+        to: level,
+        text: `Added a starting alert at ${level} for a held position that had none.`,
+      }),
+    ]);
     created++;
   }
 

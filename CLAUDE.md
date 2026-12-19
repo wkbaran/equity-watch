@@ -22,7 +22,7 @@ Three things in the root are **not** clutter and must not be moved:
 - **`analysis.config.json`** is the default `--config` path in `src/cli.ts`,
   it is committed, and `docs/SCHEDULING.md` tells you a fresh clone already
   has it. Moving it breaks the scheduled task and every existing install.
-- **The gitignored state files** — `alerts.json`, `revisits.json`,
+- **The gitignored state files** — `alerts.json`, `revisits.json`, `auto.log.jsonl`,
   `holdings.json`, `ops.log.jsonl`, `webull_*.csv`, `tradingview-*.csv` — are
   the CLI's default paths. The scheduled task runs with the repo as its
   working directory and passes no `--*-file` flags.
@@ -1931,6 +1931,14 @@ tied and the queue was oldest-first. Things that look simplifiable and aren't:
   out because their level comes from the purchase (`holdings cover`), and the user
   doesn't reset those after a drop. `RevisitEntry.drift.atrs` is recorded once, like
   `pct`, so the `why` that quotes it stays fingerprint-safe.
+- **Past `followAtr` (4) a level moves on its own** (`src/alerts/follow.ts`,
+  2026-12-18, the user's ask), between the drift threshold (3) and it a drift row
+  proposes and waits. It runs in `alert check` *before* the queue rules, so a moved
+  alert isn't also raised as a drift, and on `regularPrices` only. It never cancels a
+  rival alert (an edit from the page would) and never moves a held symbol. Each move,
+  and each alert `holdings cover` moves or adds, is appended to `auto.log.jsonl`
+  (`autoLog.ts`) for the page's Log view; its text is published, so it names levels
+  and never a purchase price.
 - **A dismissal is a wait, never an end** (the user's rule, 2026-10-23: alerts are
   never disarmed). Absent `snoozeDays` (every dismissal before that date) waits the
   default; there is no "never" in the validator, page or tools. Only `null` settles

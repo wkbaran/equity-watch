@@ -44,6 +44,11 @@ export interface QueueSettings {
   driftDays: number;
   /** ATRs on the wrong side of the level that count as drifted. */
   driftAtr: number;
+  /**
+   * ATRs the wrong side at which an unheld static alert's level follows price on
+   * its own (follow.ts), past the drift threshold. Null turns following off.
+   */
+  followAtr: number | null;
   /** ATRs from price, on the alert's side, that a drift proposes moving its level to (proposeLevel.ts). */
   proposeAtr: number;
   /** Percent on the wrong side that counts as drifted, for a symbol with no ATR yet. */
@@ -57,6 +62,7 @@ export const DEFAULT_QUEUE_SETTINGS: QueueSettings = {
   driftDays: 5,
   driftAtr: 3,
   proposeAtr: 1.5,
+  followAtr: 4,
   driftPct: 6,
 };
 
@@ -82,7 +88,7 @@ function firedSince(entries: RevisitEntry[], alertId: string, after: string): bo
  * When something last happened to this alert: created, fired, or one of its
  * entries closed because someone acted on the symbol. A drift is measured from it.
  */
-function lastActivity(alert: Alert, entries: RevisitEntry[]): string {
+export function lastActivity(alert: Alert, entries: RevisitEntry[]): string {
   let latest = alert.createdAt;
   if (alert.lastTriggeredAt !== null && alert.lastTriggeredAt > latest) latest = alert.lastTriggeredAt;
   for (const e of entries) {

@@ -71,6 +71,7 @@ export type ClosingChange =
   | "alert.edit"
   | "alert.remove"
   | "revisit.apply"
+  | "alert.follow"
   | "lot.add"
   | "lot.edit"
   | "lot.remove"

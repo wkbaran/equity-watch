@@ -490,6 +490,8 @@ function closingChange(entry: RevisitEntry): { key: string; text: string } | nul
     case "alert.edit":
     case "revisit.apply":
       return { key, text: by.moved ? levelMoveText(by.moved.from, by.moved.to) : `changed an alert to${condition}` };
+    case "alert.follow":
+      return { key, text: by.moved ? `the level followed price from ${by.moved.from} to ${by.moved.to}` : `the level followed price` };
     case "alert.add":
       return { key, text: `added an alert,${condition}` };
     case "alert.remove":

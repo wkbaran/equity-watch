@@ -483,6 +483,15 @@ regular-session prices only:
   their new level sat a median 1.5 ATRs above price at every price, and the
   structure in daily bars (earlier highs, clusters of closes) placed it no better
   than chance (src/alerts/proposeLevel.ts).
+- **Levels that follow price.** Past `followAtr` ATRs (default 4) the wrong side, an
+  alert that would drift is moved instead: to the level its drift row would propose,
+  in the same check, with no row to act on. Same conditions as a drift (static, `up`
+  or `down`, not held, quiet `driftDays`), plus two of its own: it only ever moves a
+  level towards price, and it never cancels another alert, so a symbol with a second
+  alert on that side is left as a drift. The move is re-seeded like any edit, so it
+  neither fires the alert nor replays earlier bars against the new level, and it closes
+  that alert's own open drift row. Every move is listed on the page's **Log** view,
+  with the price and ATR it was judged on. Set `"followAtr": null` to turn it off.
 
 Order, highest first: accelerating new fire (90), stop-out (70), new fire (60), reminder (50),
 accelerating older fire (40), drift (30), older fire (10), with 10 more for a held
@@ -499,7 +508,7 @@ the after-hours quote is not.
 Every threshold can be set in `analysis.config.json`:
 
 ```json
-{ "revisitQueue": { "accelerationPct": 2, "accelerationDays": 2, "dismissDays": 7, "driftDays": 5, "driftAtr": 3, "proposeAtr": 1.5, "driftPct": 6 } }
+{ "revisitQueue": { "accelerationPct": 2, "accelerationDays": 2, "dismissDays": 7, "driftDays": 5, "driftAtr": 3, "followAtr": 4, "proposeAtr": 1.5, "driftPct": 6 } }
 ```
 
 ### Suggesting a level
