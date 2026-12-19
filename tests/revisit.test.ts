@@ -260,6 +260,17 @@ describe("relevelEntry", () => {
     expect(patch.signals.moveDirection).toBe("down");
   });
 
+  // A drift's level is above price because price fell away from it, which
+  // suggestLevel reads as "keep the level". It proposes from the ATR instead.
+  it("proposes 1.5 ATR above the last close for a drift, as the queue rules did", () => {
+    const flat = bars(Array(20).fill(40), Array(20).fill(41));
+    const patch = relevelEntry(entry({ reason: "drift", levelAtTrigger: 50 }), flat, params, new Set(), NOW);
+    expect(patch.suggestedLevel).toBe(41.5);
+    expect(patch.suggestionBasis).toBe("1.5 ATR above price, rounded up to 25¢");
+    expect(relevelEntry(entry({ reason: "drift", levelAtTrigger: 50 }), flat, params, new Set(), NOW, 3).suggestedLevel).toBe(43);
+    expect(relevelEntry(entry({ reason: "drift", levelAtTrigger: 50 }), flat.slice(0, 5), params, new Set(), NOW).suggestionBasis).toBe("too little history for an ATR");
+  });
+
   it("still scores a volume-only entry, which has no bars to fetch against", () => {
     const patch = relevelEntry(entry({ kind: "volume", levelAtTrigger: null }), [], params, new Set(), NOW);
     expect(patch.suggestedLevel).toBeNull();

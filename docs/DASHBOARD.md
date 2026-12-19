@@ -115,6 +115,12 @@ number as the rail and the overview tile.
   alert added, edited or removed, or a lot or stop changed) also takes all of its
   rows off the queue; see docs/ALERTS.md.
 
+  A drift row arrives with its proposed level already set (Basis: "1.5 ATR above
+  price, rounded up to 25¢"), so its Apply is there from the start. When any drift
+  rows can be applied, **Apply all N drift levels** above the queue queues an apply
+  for each, behind the same click-again confirm. Rows already waiting on a change are
+  left out.
+
   Under the level it says what the suggestion was read off — "Basis: 60d high" —
   because the number alone isn't something you can disagree with. When a fire can't
   have a suggestion it says why instead: a moving average's level *is* the average,

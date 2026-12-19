@@ -31,6 +31,7 @@ import { describeAlertCondition } from "./describe.js";
 import { newRevisitEntry, type RevisitEntry } from "./revisit.js";
 import { entryDirection, tradingDaysAfter, watchesDirection } from "./reversion.js";
 import { round } from "../round.js";
+import { proposeLevel } from "./proposeLevel.js";
 
 export interface QueueSettings {
   /** Percent past the level that marks a fire as accelerating. */
@@ -43,6 +44,8 @@ export interface QueueSettings {
   driftDays: number;
   /** ATRs on the wrong side of the level that count as drifted. */
   driftAtr: number;
+  /** ATRs from price, on the alert's side, that a drift proposes moving its level to (proposeLevel.ts). */
+  proposeAtr: number;
   /** Percent on the wrong side that counts as drifted, for a symbol with no ATR yet. */
   driftPct: number;
 }
@@ -53,6 +56,7 @@ export const DEFAULT_QUEUE_SETTINGS: QueueSettings = {
   dismissDays: 7,
   driftDays: 5,
   driftAtr: 3,
+  proposeAtr: 1.5,
   driftPct: 6,
 };
 
@@ -176,6 +180,9 @@ export function applyQueueRules(
       const reopen = isFire(e) ? keptGoing(e, price) : !heldNow && driftOf(live, price, atrs.get(e.symbol), settings) !== null;
       if (reopen) {
         e.reminder = { at: nowIso, price, dismissedAt: e.resolvedAt, dismissedPrice: e.dismissedPrice ?? null };
+        // A drift back from its wait proposes from where price is now, not where it was dismissed.
+        const watched = watchedDirection(live);
+        if (!isFire(e) && watched !== null) Object.assign(e, suggestion(price, atrs.get(e.symbol), watched, settings, nowIso));
         e.status = "open";
         e.resolvedAt = null;
         delete e.snoozeDays;
@@ -210,6 +217,7 @@ export function applyQueueRules(
       ...newRevisitEntry(alert, price, nowIso, "regular", { direction: dir }),
       reason: "drift",
       drift: { pct: round(gap.pct, 1), quietSince, ...(gap.atrs === null ? {} : { atrs: round(gap.atrs, 1) }) },
+      ...suggestion(price, atrs.get(alert.symbol), dir, settings, nowIso),
       condition: describeAlertCondition(alert),
     };
     created.push(entry);
@@ -330,4 +338,19 @@ export function queueRank(e: RevisitEntry, held: boolean, now: Date, settings: Q
 /** Highest priority first, then newest. */
 export function compareRanked(a: { rank: QueueRank; entry: RevisitEntry }, b: { rank: QueueRank; entry: RevisitEntry }): number {
   return b.rank.priority - a.rank.priority || b.entry.triggeredAt.localeCompare(a.entry.triggeredAt);
+}
+
+/**
+ * A drift's proposed level, as the queue row's Apply offers it: the same three
+ * fields `relevel` sets. Nothing without an ATR; Re-suggest fetches one.
+ */
+function suggestion(
+  price: number,
+  atr: number | undefined,
+  dir: CrossDirection,
+  settings: QueueSettings,
+  nowIso: string
+): Pick<RevisitEntry, "suggestedLevel" | "suggestionBasis" | "suggestedAt"> | Record<string, never> {
+  const proposed = proposeLevel(price, atr, dir, settings.proposeAtr);
+  return proposed === null ? {} : { suggestedLevel: proposed.level, suggestionBasis: proposed.basis, suggestedAt: nowIso };
 }

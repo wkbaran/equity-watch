@@ -1663,7 +1663,7 @@ async function cmdRevisitRelevel(opts: RevisitRelevelOpts): Promise<void> {
 
     for (const entry of symbolEntries) {
       const target = all.find((e) => e.id === entry.id)!;
-      const patch = relevelEntry(entry, bars, params, heldSymbols, now);
+      const patch = relevelEntry(entry, bars, params, heldSymbols, now, queueSettings(rawConfig).proposeAtr);
       applyRelevelPatch(target, patch);
       scored++;
       if (patch.suggestedLevel !== null) {
@@ -2819,10 +2819,11 @@ function relevelFiller(opts: OpsCommonOpts): ((entry: RevisitEntry) => Promise<R
     let bars: PriceBar[] = [];
     if (bridged.length > 0) {
       const { start, end } = calendarRangeForSymbol(bridged, params);
-      bars = await (provider ??= buildSchwabProvider(opts)).getDailyBars(entry.symbol, start, end);
+      // A drift proposes from the latest close, however long ago it was raised.
+      bars = await (provider ??= buildSchwabProvider(opts)).getDailyBars(entry.symbol, start, entry.reason === "drift" ? new Date() : end);
     }
     const held = heldSymbolsOf(loadHoldingsStore(opts.holdingsFile));
-    return relevelEntry(entry, bars, params, held, new Date());
+    return relevelEntry(entry, bars, params, held, new Date(), queueSettings(rawConfig).proposeAtr);
   };
 }
 

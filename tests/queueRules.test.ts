@@ -226,9 +226,16 @@ describe("applyQueueRules", () => {
         expect(applyQueueRules([], [alert()], prices(97), NOW, DEFAULT_QUEUE_SETTINGS, new Set(), atrs(1)).created).toHaveLength(1);
       });
 
+      it("proposes a level 1.5 ATR above price, rounded up onto a dollar fraction", () => {
+        // 90.1 + 1.5 x 2 = 93.1, on a quarter-ATR step of 50¢: 93.5.
+        const [entry] = applyQueueRules([], [alert()], prices(90.1), NOW, DEFAULT_QUEUE_SETTINGS, new Set(), atrs(2)).created;
+        expect(entry).toMatchObject({ suggestedLevel: 93.5, suggestionBasis: "1.5 ATR above price, rounded up to 50¢", suggestedAt: NOW.toISOString() });
+      });
+
       it("falls back to percent for a symbol with no ATR yet", () => {
         const [entry] = applyQueueRules([], [alert()], prices(93.9), NOW, DEFAULT_QUEUE_SETTINGS, new Set(), { atrs: new Map([["OTHER", 1]]) }).created;
         expect(entry.drift).toEqual({ pct: 6.1, quietSince: "2026-09-01T14:00:00.000Z" });
+        expect(entry.suggestedLevel).toBeNull();
       });
     });
 

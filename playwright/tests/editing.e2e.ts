@@ -1543,3 +1543,44 @@ test.describe("a result landing while typing", () => {
     await expect(symbol).toHaveValue("MSFT");
   });
 });
+
+test.describe("applying every drift's level at once", () => {
+  // The fixture queue has no drifts; two of its rows are made into drifts
+  // with proposals, as the queue rules raise them.
+  async function withDrifts(page: Page) {
+    await page.route("**/dashboard.json", async (route) => {
+      const response = await route.fetch();
+      const doc = await response.json();
+      for (const [id, level] of [["rv0000a2", 52.5], ["rv0000m1", 425]] as const) {
+        const row = doc.revisitQueue.find((r: any) => r.id === id);
+        Object.assign(row, { reason: "drift", suggestedLevel: level, suggestionBasis: "1.5 ATR above price, rounded up to 50¢" });
+      }
+      await route.fulfill({ response, json: doc });
+    });
+  }
+
+  test("is offered only when unlocked", async ({ page }) => {
+    await withDrifts(page);
+    await page.goto("/#/queue");
+    await expect(page.locator("#queue .queue-row").first()).toBeVisible();
+    await expect(page.locator("#queue-bulk")).toBeHidden();
+  });
+
+  test("queues one guarded apply per drift row, after a confirm", async ({ page }) => {
+    await withDrifts(page);
+    await storeToken(page);
+    await page.goto("/#/queue");
+    const bulk = page.locator("#queue-bulk").getByRole("button", { name: "Apply all 2 drift levels" });
+    await bulk.click();
+    expect(await queuedOps(page)).toEqual([]);
+    await page.locator("#queue-bulk").getByRole("button", { name: "Click again to confirm" }).click();
+    await expect.poll(async () => (await queuedOps(page)).length).toBe(2);
+    const ops = await queuedOps(page);
+    expect(ops.map((o) => [o.type, o.target.revisitId, o.expect.suggestedLevel])).toEqual([
+      ["revisit.apply", "rv0000a2", 52.5],
+      ["revisit.apply", "rv0000m1", 425],
+    ]);
+    // Each row now waits on its change, so there is nothing left to apply in bulk.
+    await expect(page.locator("#queue-bulk")).toBeHidden();
+  });
+});

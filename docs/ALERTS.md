@@ -472,6 +472,18 @@ regular-session prices only:
   levels moved down by hand on 2026-12-18: three quarters of them sat 2.9 ATRs or more
   above price, half 4 or more.
 
+  A drift raised with an ATR carries a proposed level, which the row's **Apply**
+  offers: `proposeAtr` ATRs (default 1.5) from price on the alert's side, rounded away
+  from price onto a dollar fraction (1¢, 5¢, 10¢, 25¢, 50¢, $1, $2.50, $5, $10, $25:
+  the largest no more than a quarter of the ATR). An up alert on a $40 stock with a
+  $1.20 ATR is proposed at 42 (41.80 rounded up to the quarter). **Re-suggest**
+  proposes again from the latest close. The queue's **Apply all N drift levels**
+  queues one apply per drift row, each checked on its own as its own button's would be.
+  The distance and the rounding are the user's own, read off the 144 levels above:
+  their new level sat a median 1.5 ATRs above price at every price, and the
+  structure in daily bars (earlier highs, clusters of closes) placed it no better
+  than chance (src/alerts/proposeLevel.ts).
+
 Order, highest first: accelerating new fire (90), stop-out (70), new fire (60), reminder (50),
 accelerating older fire (40), drift (30), older fire (10), with 10 more for a held
 position. Ties go newest first. Each row's `why` names the reasons.
@@ -487,7 +499,7 @@ the after-hours quote is not.
 Every threshold can be set in `analysis.config.json`:
 
 ```json
-{ "revisitQueue": { "accelerationPct": 2, "accelerationDays": 2, "dismissDays": 7, "driftDays": 5, "driftAtr": 3, "driftPct": 6 } }
+{ "revisitQueue": { "accelerationPct": 2, "accelerationDays": 2, "dismissDays": 7, "driftDays": 5, "driftAtr": 3, "proposeAtr": 1.5, "driftPct": 6 } }
 ```
 
 ### Suggesting a level

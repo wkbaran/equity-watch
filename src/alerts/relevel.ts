@@ -15,6 +15,10 @@
 import { analyzeAlert, type AnalysisParams } from "../analysis.js";
 import type { PriceBar } from "../models.js";
 import { round } from "../round.js";
+import { averageTrueRange } from "../indicators/atr.js";
+import type { CrossDirection } from "./models.js";
+import { proposeLevel } from "./proposeLevel.js";
+import { DEFAULT_QUEUE_SETTINGS } from "./queueRules.js";
 import { revisitsToBreakoutAlerts } from "./bridge.js";
 import { entryDirection } from "./reversion.js";
 import {
@@ -119,10 +123,16 @@ export function relevelEntry(
   bars: PriceBar[],
   params: AnalysisParams,
   heldSymbols: Set<string>,
-  now: Date
+  now: Date,
+  proposeAtr: number = DEFAULT_QUEUE_SETTINGS.proposeAtr
 ): RelevelPatch {
   const levelled = suggestLevel(bars, entry.levelAtTrigger, params);
   const direction = entryDirection(entry);
+  // A drift is a level price has left behind the wrong way, so suggestLevel's
+  // "price is back under the level, keep it" is exactly the case it can't
+  // judge. It proposes what the queue rules proposed when they raised it, from
+  // the latest close and the ATR these bars give.
+  const drift = entry.reason === "drift" ? driftSuggestion(bars, direction, proposeAtr) : null;
 
   // Two kinds get no suggestion, for opposite reasons, and both say which.
   // A moving-average alert's level *is* the average, so there is nothing to
@@ -131,7 +141,9 @@ export function relevelEntry(
   // same reason `alert seed` skips downside candidates. The move past the
   // level still scores in both cases, relative to the fire's direction.
   const suggestion =
-    entry.kind === "ma"
+    drift !== null
+      ? { ...levelled, suggestedLevel: drift.suggestedLevel, basis: drift.basis }
+      : entry.kind === "ma"
       ? { ...levelled, suggestedLevel: null, basis: "moving-average alert: its level moves with the average" }
       : direction === "down"
         ? { ...levelled, suggestedLevel: null, basis: "downward fire: re-levelling only proposes levels above price" }
@@ -171,4 +183,14 @@ export function applyRelevelPatch(entry: RevisitEntry, patch: RelevelPatch): voi
   entry.suggestedAt = patch.suggestedAt;
   entry.priority = patch.priority;
   entry.signals = patch.signals;
+}
+
+/** A drift's level from daily bars: `proposeAtr` ATRs past the last close on the alert's side. */
+function driftSuggestion(barsInput: PriceBar[], direction: CrossDirection | null, proposeAtr: number): { suggestedLevel: number | null; basis: string } {
+  const bars = [...barsInput].sort((a, b) => a.date.getTime() - b.date.getTime());
+  if (bars.length === 0 || direction === null) {
+    return { suggestedLevel: null, basis: bars.length === 0 ? "no bars available" : "the alert watches either way" };
+  }
+  const proposed = proposeLevel(bars[bars.length - 1].close, averageTrueRange(bars), direction, proposeAtr);
+  return proposed === null ? { suggestedLevel: null, basis: "too little history for an ATR" } : { suggestedLevel: proposed.level, basis: proposed.basis };
 }

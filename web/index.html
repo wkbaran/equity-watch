@@ -391,6 +391,8 @@
   .alpha-rail button[disabled] { color: var(--line-strong); cursor: default; background: none; }
 
   .toolbar { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; margin-bottom: 1rem; }
+  /* .toolbar's display would defeat [hidden] (CLAUDE.md); the queue's bulk bar is toggled with it. */
+  #queue-bulk[hidden] { display: none; }
   .toolbar input[type="search"] { flex: 1 1 14rem; min-width: 0; }
 
   /* ---- drawer and chart --------------------------------------------- */
@@ -822,6 +824,7 @@
       <div id="stopouts" class="card"></div>
     </div>
     <div class="section-header"><h2 class="section-title">Revisit queue</h2><span id="queue-count" class="section-count"></span></div>
+    <div id="queue-bulk" class="toolbar" hidden></div>
     <div id="queue" class="card"></div>
   </section>
 

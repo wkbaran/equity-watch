@@ -3690,6 +3690,7 @@
     // are open than shown rather than undercount them.
     const open = (current?.summary.openRevisits ?? allRows.length) - stopped.length;
     $("queue-count").textContent = rows.length === 0 ? "" : rows.length < open ? `${rows.length} of ${open}` : String(rows.length);
+    renderQueueBulk(rows);
     if (rows.length === 0) {
       $("queue").replaceChildren(h("div", { class: "empty", text: "Nothing waiting on a decision." }));
       return;
@@ -3827,6 +3828,43 @@
     return btn;
   }
 
+  /** Queues `revisit.apply` for one row: its suggestion, guarded as the Apply button's is. */
+  function submitApply(r, condition) {
+    return submitOp(
+      {
+        type: "revisit.apply",
+        target: { revisitId: r.id, alertId: r.alertId },
+        expect: { suggestedLevel: r.suggestedLevel, condition },
+        params: {},
+      },
+      {
+        symbol: r.symbol,
+        alertId: r.alertId,
+        revisitId: r.id,
+        summary: `${r.symbol}: move the alert${r.levelAtTrigger === null ? "" : ` from ${r.levelAtTrigger}`} to ${r.suggestedLevel}`,
+      }
+    );
+  }
+
+  /**
+   * Every drift row's proposed level at once (the user's ask, 2026-12-18: after a
+   * broad drop there are dozens, and each is the same decision). One
+   * `revisit.apply` per row, so each is guarded on its own suggestion and
+   * condition exactly as its own Apply button would be, and a refusal of one
+   * leaves the rest. Rows already waiting on a change are left out.
+   */
+  function renderQueueBulk(rows) {
+    const slot = $("queue-bulk");
+    const drifts = canEdit() ? rows.filter((r) => r.reason === "drift" && r.suggestedLevel !== null && r.alertCondition && !revisitBusy(r.id)) : [];
+    slot.hidden = drifts.length === 0;
+    if (drifts.length === 0) return slot.replaceChildren();
+    const label = drifts.length === 1 ? "Apply the drift level" : `Apply all ${drifts.length} drift levels`;
+    const btn = confirmButton(label, async () => {
+      for (const r of drifts) await submitApply(r, r.alertCondition);
+    });
+    btn.title = "Move each drifted alert to the level on its row and close the row. Each is checked on its own when it lands.";
+    slot.replaceChildren(btn, h("span", { class: "note", text: " Each drifted alert moves to the level its row proposes." }));
+  }
   /**
    * Moves the alert onto the suggested level and closes the entry.
    *
@@ -3840,22 +3878,7 @@
     // No suggestion is nothing to apply; no condition means the alert behind
     // this fire is gone, which `updates` already says on the row.
     if (r.suggestedLevel === null || !condition) return null;
-    const btn = confirmButton(`Apply → ${r.suggestedLevel}`, () =>
-      submitOp(
-        {
-          type: "revisit.apply",
-          target: { revisitId: r.id, alertId: r.alertId },
-          expect: { suggestedLevel: r.suggestedLevel, condition },
-          params: {},
-        },
-        {
-          symbol: r.symbol,
-          alertId: r.alertId,
-          revisitId: r.id,
-          summary: `${r.symbol}: move the alert${r.levelAtTrigger === null ? "" : ` from ${r.levelAtTrigger}`} to ${r.suggestedLevel}`,
-        }
-      )
-    );
+    const btn = confirmButton(`Apply → ${r.suggestedLevel}`, () => submitApply(r, condition));
     btn.title = `Re-level alert ${r.alertId} to ${r.suggestedLevel} and close this entry. The alert keeps watching at the new level.`;
     return btn;
   }
