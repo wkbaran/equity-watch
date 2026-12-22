@@ -477,7 +477,9 @@ regular-session prices only:
   from price onto a dollar fraction (1¢, 5¢, 10¢, 25¢, 50¢, $1, $2.50, $5, $10, $25:
   the largest no more than a quarter of the ATR). An up alert on a $40 stock with a
   $1.20 ATR is proposed at 42 (41.80 rounded up to the quarter). **Re-suggest**
-  proposes again from the latest close. The queue's **Apply all N drift levels**
+  proposes again from the latest close. A drift raised before its symbol had an ATR
+  gets its proposal at the first regular-session check after the ATR is looked up,
+  if that would bring the level nearer. The queue's **Apply all N drift levels**
   shows the proposals in a table to tick or type over, then queues one apply per ticked
   row (an edit where the level was typed over), each checked on its own as its own
   button's would be.

@@ -239,6 +239,33 @@ describe("applyQueueRules", () => {
       });
     });
 
+    describe("a drift raised before its symbol had an ATR", () => {
+      const raised = () => applyQueueRules([], [alert()], prices(90), NOW).created;
+      const later = at("2026-10-22T15:00:00.000Z");
+      const known = { atrs: new Map([["IBM", 4]]) };
+      const run = (entries: RevisitEntry[], a = alert(), price = 90, context: { atrs: Map<string, number>; held?: Set<string> } = known) =>
+        applyQueueRules(entries, [a], prices(price), later, DEFAULT_QUEUE_SETTINGS, new Set(), context);
+
+      it("gets its proposed level once the ATR is known, and only once", () => {
+        const entries = raised();
+        expect(entries[0].suggestedLevel).toBeNull();
+        expect(run(entries).changed).toEqual(entries);
+        // 90 + 1.5 x 4, already on the $1 step.
+        expect(entries[0]).toMatchObject({ status: "open", suggestedLevel: 96, suggestedAt: later.toISOString() });
+        // A later price doesn't move it, or every check would publish.
+        expect(run(entries, alert(), 88).changed).toEqual([]);
+        expect(entries[0].suggestedLevel).toBe(96);
+      });
+
+      it("proposes nothing farther out than the level it has, for a held symbol, or for a level since moved", () => {
+        const entries = raised();
+        expect(run(entries, alert(), 97).changed).toEqual([]);
+        expect(run(entries, alert(), 90, { ...known, held: new Set(["IBM"]) }).changed).toEqual([]);
+        expect(run(entries, alert({ level: 99 })).changed).toEqual([]);
+        expect(entries[0].suggestedLevel).toBeNull();
+      });
+    });
+
     it("leaves held positions alone, and doesn't bring back their dismissed drifts", () => {
       const held = { held: new Set(["IBM"]) };
       expect(applyQueueRules([], [alert()], prices(80), NOW, DEFAULT_QUEUE_SETTINGS, new Set(), held).created).toEqual([]);

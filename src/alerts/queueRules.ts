@@ -152,6 +152,20 @@ export function applyQueueRules(
       continue;
     }
 
+    // A drift raised before its symbol had an ATR has no level to apply, and no
+    // new drift is raised while it is open: propose once the ATR is known. Only
+    // a level nearer price; a drift mostly undone since keeps the one it has.
+    if (e.reason === "drift" && e.status === "open" && e.suggestedLevel === null && !heldNow && live !== null && live.level === e.levelAtTrigger) {
+      const watched = watchedDirection(live);
+      const proposed = watched === null ? {} : suggestion(price, atrs.get(e.symbol), watched, settings, nowIso);
+      const level = proposed.suggestedLevel ?? null;
+      if (level !== null && (watched === "up" ? level < live.level : level > live.level)) {
+        Object.assign(e, proposed);
+        changed.add(e);
+        lines.push(`  ${e.symbol}: its drift was raised without an ATR; now proposes ${level} (revisit ${e.id}).`);
+      }
+    }
+
     // (a) A fast run past the level, while the fire is still new.
     if (isFire(e) && e.status === "open" && e.accelerated === undefined && e.kind === "static" && e.levelAtTrigger !== null) {
       const dir = entryDirection(e);
@@ -348,7 +362,8 @@ export function compareRanked(a: { rank: QueueRank; entry: RevisitEntry }, b: { 
 
 /**
  * A drift's proposed level, as the queue row's Apply offers it: the same three
- * fields `relevel` sets. Nothing without an ATR; Re-suggest fetches one.
+ * fields `relevel` sets. Nothing without an ATR; the rules fill it in once the
+ * symbol has one, and Re-suggest fetches one.
  */
 function suggestion(
   price: number,

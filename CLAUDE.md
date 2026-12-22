@@ -1939,6 +1939,11 @@ tied and the queue was oldest-first. Things that look simplifiable and aren't:
   out because their level comes from the purchase (`holdings cover`), and the user
   doesn't reset those after a drop. `RevisitEntry.drift.atrs` is recorded once, like
   `pct`, so the `why` that quotes it stays fingerprint-safe.
+- **A drift raised without an ATR gets its proposal later, in `applyQueueRules`**
+  (2026-12-22). An open drift blocks a new one, so 15 raised while the ATR cache was
+  still filling sat with no level, and the page's **Apply all** button, which counts
+  only rows with a proposal, never showed. It is filled once and never refreshed, or
+  the changing level would publish on every check.
 - **Past `followAtr` (4) a level moves on its own** (`src/alerts/follow.ts`,
   2026-12-18, the user's ask), between the drift threshold (3) and it a drift row
   proposes and waits. It runs in `alert check` *before* the queue rules, so a moved
