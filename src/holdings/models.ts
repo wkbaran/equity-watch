@@ -249,7 +249,7 @@ export interface WebullState {
   /** When Webull was last read successfully. */
   readAt: string;
   accounts: WebullAccountState[];
-  /** Set when the last attempt couldn't read Webull (a dead token, an outage); cleared by the next good read. */
+  /** Set when the last attempt couldn't read Webull (a dead token, an outage); cleared by the next good read. `at` is the first failure's time. */
   problem?: { at: string; message: string; login: boolean };
 }
 

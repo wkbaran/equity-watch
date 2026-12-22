@@ -91,6 +91,17 @@ test("the panel shows cash and the margin warning, and queues Adopt, Ignore and 
   expect(ops[2]).toMatchObject({ params: { ignore: true } });
 });
 
+test("a failing sync says since when, and how old the Webull figures are", async ({ page }) => {
+  const hoursAgo = (n: number) => new Date(Date.now() - n * 3_600_000).toISOString();
+  await serveVault(page, { webull: { ...WEBULL, readAt: hoursAgo(6), problem: { at: hoursAgo(5), message: "Webull says the token is INVALID.", login: true } } });
+  await page.goto("/#/holdings");
+  await unlockWith(page, OPS_TOKEN);
+  const problem = page.locator("#webull-panel .webull-problem");
+  await expect(problem).toContainText("Webull login needed");
+  await expect(problem).toContainText(/since 5 hr?/);
+  await expect(problem.locator(".webull-stale")).toContainText(/Webull was last read 6 hr?/);
+});
+
 test("a lot the sync keeps can't be edited or sold by hand, and can be unlinked", async ({ page }) => {
   await serveVault(page, { webull: WEBULL, holdingSources: [{ account: "margin", symbol: "AA", source: "webull" }] });
   await page.goto("/#/holdings");

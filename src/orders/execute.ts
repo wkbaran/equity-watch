@@ -26,6 +26,7 @@ import type { Op, Outcome } from "../ops/apply.js";
 import { stringField } from "../ops/validate.js";
 import {
   WORKING_STATUSES,
+  WebullAuthError,
   WebullError,
   type NewOrder,
   type OrderChange,
@@ -276,6 +277,14 @@ async function bilPrice(ctx: OrderContext, symbol: string, side: "BUY" | "SELL",
   return { price: tick(price) };
 }
 
+/** Why a Webull call failed, in words that can be published. Null: worth another try as it stands (an outage, a rate limit). */
+function webullFailure(err: unknown): string | null {
+  if (err instanceof WebullAuthError) return "the Webull login expired. Run webull-login on the machine that runs the checks, then send it again.";
+  if (!(err instanceof WebullError) || err.status === 0 || err.status === 429 || err.status >= 500) return null;
+  if (err.status === 401) return "Webull turned the request away without saying the login expired. Try it again.";
+  return "Webull refused it.";
+}
+
 export async function applyOrderOp(op: Op, ctx: OrderContext): Promise<OrderOutcome> {
   const symbol = stringField(op.target, "symbol")?.trim().toUpperCase() || null;
   if (!ctx.config.enabled) {
@@ -319,14 +328,22 @@ export async function applyOrderOp(op: Op, ctx: OrderContext): Promise<OrderOutc
 
   const store = loadHoldingsStore(ctx.holdingsFile);
   let outcome: OrderOutcome;
+  let accountRead = false;
   try {
     const account = await readAccount(ctx, label, accountId, store);
+    accountRead = true;
     outcome = await byType(op, ctx, account, store, symbol);
   } catch (err) {
-    if (err instanceof WebullError && err.status !== 0 && err.status !== 429 && err.status < 500) {
-      // Webull refused the order itself (buying power, a halted symbol, a bad
-      // price): a result, not a reason to retry.
-      return no(symbol, "Not sent: Webull refused it.", err.message);
+    if (err instanceof WebullAuthError && accountRead) {
+      // Something may already have gone out before the login died.
+      return no(symbol, "The Webull login expired partway through. Check the order in the Webull app before sending it again.", err.message);
+    }
+    // Webull refused the order itself (buying power, a halted symbol, a bad
+    // price), or the login is dead: a result, not a reason to retry. A retry
+    // would only find the code spent.
+    const reason = webullFailure(err);
+    if (reason !== null) {
+      return no(symbol, `Not sent: ${reason}`, errorText(err));
     }
     throw err;
   }
@@ -698,8 +715,7 @@ async function updateStops(op: Op, ctx: OrderContext): Promise<OrderOutcome> {
         // long update waits once for Webull rather than once per stop.
         if (sent.edit !== null) toConfirm.push({ edit: sent.edit, outcome, at: outcomes.length });
       } catch (err) {
-        const refusedByWebull = err instanceof WebullError && err.status !== 0 && err.status !== 429 && err.status < 500;
-        outcome = no(c.symbol, refusedByWebull ? "Not changed: Webull refused it." : "Not changed: Webull couldn't be reached. Try it again.", err instanceof Error ? err.message : String(err));
+        outcome = no(c.symbol, `Not changed: ${webullFailure(err) ?? "Webull couldn't be reached. Try it again."}`, errorText(err));
         // A failed read stays failed for the rest of this account's changes.
       }
     }
@@ -712,17 +728,23 @@ async function updateStops(op: Op, ctx: OrderContext): Promise<OrderOutcome> {
     if (s.recreated !== null) recreated.push(s.outcome.symbol ?? "");
   });
   const moved: string[] = [];
-  const refused: string[] = [];
+  // By reason, so one cause (a dead login) is said once, not once per stop.
+  const refused = new Map<string, string[]>();
   const details: string[] = [];
   changes.forEach((c, n) => {
     const outcome = outcomes[n];
-    (outcome.ok ? moved : refused).push(outcome.ok ? c.symbol : `${c.symbol} (${outcome.message.replace(/^Not changed: /, "").replace(/\.$/, "")})`);
+    if (outcome.ok) {
+      moved.push(c.symbol);
+    } else {
+      const reason = outcome.message.replace(/^Not changed: /, "").replace(/\.$/, "");
+      refused.set(reason, [...(refused.get(reason) ?? []), c.symbol]);
+    }
     details.push(`${c.account} ${c.symbol}: ${outcome.detail}`);
   });
   const parts = [
     moved.length > 0 ? `Moved ${moved.length === 1 ? "the stop" : "the stops"}: ${moved.join(", ")}.` : "No stops were moved.",
     recreated.length > 0 ? `Webull didn't apply the change to ${recreated.join(", ")}, so ${recreated.length === 1 ? "that stop was" : "those stops were"} cancelled and placed again.` : "",
-    refused.length > 0 ? `Not moved: ${refused.join("; ")}.` : "",
+    refused.size > 0 ? `Not moved: ${[...refused].map(([reason, symbols]) => `${symbols.join(", ")} (${reason})`).join("; ")}.` : "",
   ].filter(Boolean);
   const message = parts.join(" ");
   return moved.length > 0 ? ok(null, message, details.join("\n")) : no(null, message, details.join("\n"));

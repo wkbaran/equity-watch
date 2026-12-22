@@ -1521,6 +1521,14 @@ has confirmed yet.
 - **Account ids live in `.env` (`WEBULL_ACCOUNTS`), not
   `analysis.config.json`**, which is committed. The labels are the ones lots
   already carry (`margin`, `roth`).
+- **One 401 is not a dead token** (2026-12-22). A single 401 at 05:15 used to mark
+  the token `INVALID` in its file, and every later call stopped at that mark without
+  asking Webull, so the sync and all orders were down until a manual `webull-login`,
+  which got the same token back as good. `afterUnauthorized` now retries reads over
+  `AUTH_RETRY_WAITS_MS`, then believes only `/auth/tokens/check`; `activeToken` asks
+  it again about a token already marked dead. Don't retry a POST there: it may be
+  an order. Don't restamp `WebullState.problem.at` either: it is the first failure's
+  time, and moving it would publish on every run.
 - **There is no read-only key.** The same key and token can trade. Keep the
   client's methods to what the current phase needs.
 - **Unverified until the first real run** (no API key yet): that a position's

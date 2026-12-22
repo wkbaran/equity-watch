@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
+  AUTH_RETRY_WAITS_MS,
   normalizeBalance,
   normalizeOrderPage,
   normalizePosition,
@@ -189,19 +190,82 @@ describe("WebullClient", () => {
     expect(calls[0].headers["x-access-token"]).toBeUndefined();
   });
 
-  it("refuses to call with a token that isn't NORMAL", async () => {
-    const { fetch, calls } = fakeFetch([]);
-    const client = new WebullClient({ appKey: "key", appSecret: "secret", spacingMs: 0, tokenPath: tokenFile("INVALID"), fetch, now });
+  const unauthorized = () => ({ status: 401, body: { error_code: "UNAUTHORIZED" } });
+  const checked = (status: string) => () => ({ body: { token: "tok-1", expires_at: 1900000000000, status } });
+  const statusIn = (path: string) => (JSON.parse(readFileSync(path, "utf-8")) as { status: string }).status;
+  function authClient(path: string, responses: Parameters<typeof fakeFetch>[0]) {
+    const waits: number[] = [];
+    const { fetch, calls } = fakeFetch(responses);
+    const sleep = (ms: number) => (waits.push(ms), Promise.resolve());
+    return { client: new WebullClient({ appKey: "key", appSecret: "secret", spacingMs: 0, tokenPath: path, fetch, now, sleep }), calls, waits };
+  }
+  const stopChange = { client_order_id: "ew1", quantity: "1", stop_price: "5" };
+
+  it("asks Webull again about a token marked dead, and refuses while it says so", async () => {
+    const path = tokenFile("INVALID");
+    const { client, calls } = authClient(path, [checked("INVALID")]);
     await expect(client.accounts()).rejects.toBeInstanceOf(WebullAuthError);
-    expect(calls).toHaveLength(0);
+    expect(calls.map((c) => c.url.pathname)).toEqual(["/auth/tokens/check"]);
+    expect(statusIn(path)).toBe("INVALID");
   });
 
-  it("marks the token INVALID when Webull answers 401", async () => {
+  it("revives a token wrongly marked dead without a login", async () => {
+    const path = tokenFile("INVALID");
+    const { client } = authClient(path, [checked("NORMAL"), () => ({ body: [] })]);
+    expect(await client.positions("A")).toEqual([]);
+    expect(statusIn(path)).toBe("NORMAL");
+  });
+
+  it("rides out 401s on a read, up to the last retry", async () => {
     const path = tokenFile("NORMAL");
-    const { fetch } = fakeFetch([() => ({ status: 401, body: { message: "token invalid" } })]);
-    const client = new WebullClient({ appKey: "key", appSecret: "secret", spacingMs: 0, tokenPath: path, fetch, now });
+    const { client, waits } = authClient(path, [...AUTH_RETRY_WAITS_MS.map(() => unauthorized), () => ({ body: [] })]);
+    expect(await client.positions("A")).toEqual([]);
+    expect(waits).toEqual(AUTH_RETRY_WAITS_MS);
+    expect(statusIn(path)).toBe("NORMAL");
+  });
+
+  const allRefused = [unauthorized, ...AUTH_RETRY_WAITS_MS.map(() => unauthorized)];
+
+  it("marks the token dead only when every retry is refused and Webull says it is dead", async () => {
+    const path = tokenFile("NORMAL");
+    const { client } = authClient(path, [...allRefused, checked("INVALID")]);
     await expect(client.positions("A")).rejects.toBeInstanceOf(WebullAuthError);
-    expect(JSON.parse(readFileSync(path, "utf-8")).status).toBe("INVALID");
+    expect(statusIn(path)).toBe("INVALID");
+  });
+
+  it("leaves the token alone when Webull says it is good, or can't be asked, and doesn't wait again straight after", async () => {
+    for (const verdict of [checked("NORMAL"), () => ({ status: 500, body: {} })]) {
+      const path = tokenFile("NORMAL");
+      const { client, waits } = authClient(path, [...allRefused, verdict, unauthorized, verdict]);
+      await expect(client.positions("A")).rejects.toMatchObject({ status: 401 });
+      await expect(client.positions("A")).rejects.toMatchObject({ status: 401 });
+      expect(waits).toEqual(AUTH_RETRY_WAITS_MS);
+      expect(statusIn(path)).toBe("NORMAL");
+    }
+  });
+
+  it("never sends an order twice after a 401", async () => {
+    for (const [verdicts, status] of [
+      [[checked("NORMAL")], "NORMAL"],
+      [[...AUTH_RETRY_WAITS_MS, 0].map(() => checked("INVALID")), "INVALID"],
+    ] as const) {
+      const path = tokenFile("NORMAL");
+      const { client, calls } = authClient(path, [unauthorized, ...verdicts]);
+      await expect(client.replaceOrder("A", stopChange)).rejects.toThrow();
+      expect(calls.filter((c) => c.url.pathname === "/trading/orders/replace")).toHaveLength(1);
+      expect(statusIn(path)).toBe(status);
+    }
+  });
+
+  it("uses a token from a login made during the retries, and never marks it", async () => {
+    const path = tokenFile("NORMAL");
+    const { client, calls } = authClient(path, [
+      () => (writeFileSync(path, JSON.stringify({ token: "tok-2", expiresAt: 0, status: "NORMAL" })), unauthorized()),
+      () => ({ body: [] }),
+    ]);
+    expect(await client.positions("A")).toEqual([]);
+    expect(calls[1].headers["x-access-token"]).toBe("tok-2");
+    expect(statusIn(path)).toBe("NORMAL");
   });
 
   it("retries a 429 after a wait, then gives up after a few", async () => {

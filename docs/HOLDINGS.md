@@ -168,16 +168,21 @@ stay in `.env` because `analysis.config.json` is committed.
 needs no token. Without the key, secret and accounts the sync says it isn't
 configured and exits 0, so the scheduled run is unchanged.
 
-**The token.** `webull-login` creates one, and Webull texts a code to the phone
-on the account. Entering it in the Webull app (Menu → Messages → OpenAPI
+**The token.** `webull-login` creates one, or gets the stored one back if
+Webull still accepts it, in which case it finishes at once and asks for nothing.
+Otherwise Webull sends a code. Entering it in the Webull app (Menu → Messages → OpenAPI
 Notifications → Check Now) within 5 minutes activates it, and the command waits
 for that. The token then lasts until 15 days pass with no call, and the scheduled
 sync calls every 15 minutes. It lives beside the Schwab tokens in
 `~/.equity_watch/` (`STATE_DIR/.equity_watch` in Docker). Run the login from the
 container (`docker compose ... run --rm cli webull-login`), not the dev machine, so
-there is one token: whether a new one ends the old one isn't documented. A 401
-marks the stored token dead; the sync then records "Webull login needed", which the
-Holdings page shows, and stops calling until you log in again.
+there is one token: whether a new one ends the old one isn't documented. One
+401 doesn't mean the token died. A read is tried four more times over about 40
+seconds, and if all are refused Webull is asked whether the token is still good
+(`/auth/tokens/check`). Only its own "no" marks the token dead. The sync then
+records "Webull login needed", which the Holdings page shows along with when Webull
+was last read. Each later run asks Webull about the token once more, so a wrong
+mark clears itself. An order is never sent again after a 401.
 
 ### Who keeps a holding
 

@@ -2652,9 +2652,10 @@
           "p",
           { class: "webull-problem" },
           h("strong", { text: state.problem.login ? "⚠ Webull login needed" : "⚠ Webull sync failed" }),
-          document.createTextNode(` ${ago(state.problem.at)}: ${state.problem.message}`),
+          document.createTextNode(` (since ${ago(state.problem.at)}): ${state.problem.message}`),
+          state.readAt ? h("span", { class: "webull-stale", text: `Webull was last read ${ago(state.readAt)}. Orders, fills and stops since then aren't shown here.` }) : null,
           state.problem.login
-            ? h("span", { class: "auth-detail" }, "Run ", h("code", { text: "webull-login" }), " on the machine that runs the checks, and enter the SMS code in the Webull app.")
+            ? h("span", { class: "auth-detail" }, "Run ", h("code", { text: "webull-login" }), " on the machine that runs the checks. If Webull asks for approval, enter its code in the Webull app.")
             : null
         )
       : null;

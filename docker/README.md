@@ -72,8 +72,8 @@ days. When one lapses the container keeps running, publishes "login expired" to
 the dashboard, and (if `HEALTHCHECK_URL` is set) pings `<url>/fail`.
 
 For the Webull sync, log in from the container the same way, so its token is the
-only one (docs/HOLDINGS.md#syncing-from-webull). It prints what to do, then waits
-for the SMS code to be entered in the Webull app:
+only one (docs/HOLDINGS.md#syncing-from-webull). If Webull wants the login
+approved it prints what to do, then waits for the code to be entered in the Webull app:
 
 ```sh
 docker compose -f docker/docker-compose.yaml run --rm cli webull-login

@@ -43,7 +43,7 @@ Only Schwab is required. Everything else is optional, and the engine runs withou
 | Quotes, daily and minute bars, market hours | [Charles Schwab Trader API](https://developer.schwab.com/), Market Data product | **Yes.** Free with a Schwab account. OAuth login in a browser, renewed weekly. See [`docs/SETUP.md`](docs/SETUP.md) |
 | Sector, industry and listing exchange | [Financial Modeling Prep](https://site.financialmodelingprep.com/) | Optional. Free tier, 250 calls/day, cached locally. Without it, chart links fall back to the bare symbol |
 | Charts | [TradingView](https://www.tradingview.com/) | Links and the free embeddable chart widget. No account or key |
-| Positions, cash and orders | [Webull OpenAPI](https://developer.webull.com/) | Optional. Syncs lots, sales, cash and open stops from mapped accounts every check; orders from the page go through an always-on watcher. SMS-activated login. See [`docs/HOLDINGS.md`](docs/HOLDINGS.md#syncing-from-webull) |
+| Positions, cash and orders | [Webull OpenAPI](https://developer.webull.com/) | Optional. Syncs lots, sales, cash and open stops from mapped accounts every check; orders from the page go through an always-on watcher. Login approved in the Webull app. See [`docs/HOLDINGS.md`](docs/HOLDINGS.md#syncing-from-webull) |
 | Dashboard hosting | AWS S3 + CloudFront | Optional. The page is static files; a CloudFormation template is included (`infra/`) |
 | Editing from the dashboard | AWS Lambda (Node 24) + SQS FIFO | Optional. Changes queue in the cloud and the local machine collects them |
 | Custom domain | AWS Route 53 + Certificate Manager | Optional. Otherwise the site serves from its `*.cloudfront.net` URL |
@@ -94,7 +94,7 @@ watcher and the MCP server as optional services beside it; see
 |---|---|
 | `<SYMBOL>` | Show one ticker's alerts |
 | `schwab-login` | Interactive Schwab OAuth login; needed again every 7 days |
-| `webull-login` | Create a Webull token, activated by an SMS code in the Webull app; lasts while it is used |
+| `webull-login` | Create a Webull token, approved with a code in the Webull app if Webull asks; lasts while it is used |
 | **Alerts** | |
 | `alert add` / `edit` / `remove` / `list` | Manage static, trailing, volume, and moving-average alerts |
 | `alert check` | One polling pass against live quotes — **this is what the scheduler runs** |
@@ -453,8 +453,8 @@ Whichever way it arrives:
   [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md#when-the-schwab-login-expires).
 - **The Holdings page says "Webull login needed".** The Webull token died. Run
   `webull-login` where the sync runs (`docker compose ... run --rm cli webull-login` in
-  Docker) and enter the texted code in the Webull app within 5 minutes. The sync
-  stops calling Webull until then; nothing else is affected.
+  Docker) and, if Webull asks for approval, enter its code in the Webull app within 5
+  minutes. Until then Holdings shows what Webull last said, and orders are refused.
 - **A code change didn't show up on the page.** Nothing rebuilds `dist/` for you. Run
   `npm run build`, and the next check publishes. A field that arrives empty is usually
   a stale `dist/`, not missing data.

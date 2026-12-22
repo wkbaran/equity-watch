@@ -13,7 +13,7 @@
  *   - **App Key and App Secret** sign every request (`webullSignature`). The
  *     secret never goes over the wire.
  *   - **An access token**, required when the account has 2FA on. It is created
- *     by API call and activated by entering an SMS code in the Webull app within
+ *     by API call and activated by entering the code Webull sends in its app within
  *     5 minutes (`webull-login`). It then lasts until 15 days pass with no call,
  *     so the scheduled runs keep it alive. There is no refresh: a dead token
  *     means logging in again.
@@ -165,6 +165,15 @@ const DEFAULT_SPACING_MS = 1250;
 /** Retries of a 429, each waiting a little longer, before the sync gives up for this run. */
 const RATE_LIMIT_RETRIES = 4;
 const RATE_LIMIT_BACKOFF_MS = 2500;
+
+/**
+ * Waits between tries after a 401, before the token is even suspected. One 401
+ * proves nothing: on 2026-12-22 a single one at 05:15 stopped every sync and
+ * order for six hours, and Webull then handed the same token back as good.
+ */
+export const AUTH_RETRY_WAITS_MS = [2000, 5000, 10_000, 20_000];
+/** After a full round of those failed, how long later calls skip the waits, so a batch of orders doesn't sit through them one by one. */
+const AUTH_RETRY_COOLDOWN_MS = 2 * 60 * 1000;
 
 // --- normalized shapes ------------------------------------------------------
 
@@ -375,6 +384,8 @@ export class WebullClient {
   // Shared across endpoints, though Webull counts each on its own: simpler, and
   // the sync makes only a handful of calls besides paging through history.
   private readonly limiter: RateLimiter;
+  /** When a round of 401 retries last failed outright, ms. */
+  private authRetriesFailedAt: number | null = null;
 
   constructor(options: WebullClientOptions) {
     this.appKey = options.appKey;
@@ -439,8 +450,12 @@ export class WebullClient {
     return text.length > 0 ? JSON.parse(text) : null;
   }
 
-  /** The stored token for a trading call, or a WebullAuthError saying to log in. */
-  private activeToken(): string | null {
+  /**
+   * The stored token for a trading call, or a WebullAuthError saying to log in.
+   * One marked dead is put to Webull again first, so a wrong mark lasts one
+   * check rather than until someone logs in.
+   */
+  private async activeToken(): Promise<string | null> {
     if (this.tokenPath === undefined) {
       return null;
     }
@@ -449,6 +464,10 @@ export class WebullClient {
       throw new WebullAuthError(`No Webull token at ${this.tokenPath}. Run \`equity-watch webull-login\` first.`);
     }
     if (stored.status !== "NORMAL") {
+      if ((await this.checkToken(stored.token)) === "NORMAL") {
+        this.markToken(this.tokenPath, stored.token, "NORMAL");
+        return stored.token;
+      }
       throw new WebullAuthError(`The Webull token is ${stored.status}. Run \`equity-watch webull-login\` again.`);
     }
     return stored.token;
@@ -463,24 +482,89 @@ export class WebullClient {
   }
 
   private async call(method: "GET" | "POST", path: string, query: Record<string, string>, body: unknown): Promise<unknown> {
+    const token = await this.activeToken();
     try {
-      return await this.request(method, path, query, body, this.activeToken());
+      return await this.request(method, path, query, body, token);
     } catch (err) {
-      // Webull answers a dead token with 401. Record it, so the next run says
-      // "log in" up front rather than failing the same way again.
-      if (err instanceof WebullError && err.status === 401 && this.tokenPath !== undefined) {
-        const stored = loadWebullToken(this.tokenPath);
-        if (stored !== null) {
-          saveWebullToken(this.tokenPath, { ...stored, status: "INVALID" });
-        }
-        throw new WebullAuthError(`Webull refused the token (401). Run \`equity-watch webull-login\` again. ${err.message}`);
+      if (!(err instanceof WebullError) || err.status !== 401 || this.tokenPath === undefined || token === null) {
+        throw err;
       }
-      throw err;
+      return await this.afterUnauthorized(method, path, query, body, token, this.tokenPath, err);
     }
   }
 
   /**
-   * Create a token (or revive the stored one) and wait for its SMS code to be
+   * After a 401: a read is tried again several times, and only if every try is
+   * refused is Webull asked whether the token itself is dead. Only its own "yes"
+   * marks the token. A POST is never sent again, since it may be an order; it
+   * waits only to learn which of the two failures to report.
+   */
+  private async afterUnauthorized(
+    method: "GET" | "POST",
+    path: string,
+    query: Record<string, string>,
+    body: unknown,
+    refused: string,
+    tokenPath: string,
+    first: WebullError
+  ): Promise<unknown> {
+    let token = refused;
+    let last = first;
+    let status: WebullTokenStatus | null = null;
+    const coolingDown = this.authRetriesFailedAt !== null && this.now().getTime() - this.authRetriesFailedAt < AUTH_RETRY_COOLDOWN_MS;
+    for (const wait of coolingDown ? [] : AUTH_RETRY_WAITS_MS) {
+      await this.sleep(wait);
+      if (method === "POST") {
+        status = await this.checkToken(token);
+        if (status === "NORMAL") break;
+        continue;
+      }
+      // Someone may have logged in meanwhile: use what the file holds now.
+      const stored = loadWebullToken(tokenPath);
+      if (stored?.status === "NORMAL") token = stored.token;
+      try {
+        const result = await this.request(method, path, query, body, token);
+        this.authRetriesFailedAt = null;
+        return result;
+      } catch (err) {
+        if (!(err instanceof WebullError) || err.status !== 401) throw err;
+        last = err;
+      }
+    }
+    if (status !== "NORMAL") {
+      status = await this.checkToken(token);
+      if (!coolingDown) this.authRetriesFailedAt = this.now().getTime();
+    }
+    if (status === "NORMAL") {
+      throw new WebullError(`Webull refused the call (401) but says the login is still good, so no new login is needed. ${last.message}`, 401);
+    }
+    if (status === null) {
+      throw new WebullError(`Webull refused the call (401), and whether the login is still good couldn't be checked. If this keeps up, run \`equity-watch webull-login\`. ${last.message}`, 401);
+    }
+    this.markToken(tokenPath, token, status);
+    throw new WebullAuthError(`Webull says the token is ${status}. Run \`equity-watch webull-login\` again. ${last.message}`);
+  }
+
+  /** Webull's own word on a token, or null when it couldn't be had. */
+  private async checkToken(token: string): Promise<WebullTokenStatus | null> {
+    try {
+      return parseToken(await this.request("POST", "/auth/tokens/check", {}, { token }, null)).status;
+    } catch {
+      return null;
+    }
+  }
+
+  /** Records a token's status, unless the file has moved on to another token (a login meanwhile). */
+  private markToken(tokenPath: string, token: string, status: WebullTokenStatus): void {
+    const stored = loadWebullToken(tokenPath);
+    if (stored?.token === token && stored.status !== status) {
+      saveWebullToken(tokenPath, { ...stored, status });
+      console.error(`${this.now().toISOString()} Webull token: ${stored.status} -> ${status}`);
+    }
+  }
+
+  /**
+   * Create a token (or revive the stored one) and wait for its code to be
    * entered in the Webull app. `onPending` is told once, so the caller can say
    * what to do. Resolves with the NORMAL token, already saved.
    */
@@ -490,7 +574,7 @@ export class WebullClient {
     }
     const previous = loadWebullToken(this.tokenPath);
     // Sending the stored token back revives it when it is still good, instead
-    // of asking for another SMS (what the SDK does at startup).
+    // of asking for another code (what the SDK does at startup).
     const created = parseToken(await this.request("POST", "/auth/tokens/create", {}, previous ? { token: previous.token } : {}, null));
     saveWebullToken(this.tokenPath, created);
     if (created.status === "NORMAL") {

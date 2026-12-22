@@ -2334,7 +2334,7 @@ async function cmdWebullLogin(opts: WebullOpts): Promise<void> {
   const client = webullClient(opts);
   try {
     const token = await client.login(() => {
-      console.log("Webull sent an SMS code to the phone on the account.");
+      console.log("Webull wants this login approved, and sends a code for it.");
       console.log("Enter it in the Webull app within 5 minutes: Menu → Messages → OpenAPI Notifications → Check Now.");
       console.log("Waiting for it to be verified...");
     });
@@ -2480,7 +2480,10 @@ async function cmdHoldingsSync(opts: HoldingsSyncOpts): Promise<void> {
     console.error(`Webull sync failed: ${message}`);
     if (!opts.dryRun) {
       const store = loadHoldingsStore(opts.holdingsFile);
-      store.webull = { ...(store.webull ?? { readAt: "", accounts: [] }), problem: { at: now.toISOString(), message, login: err instanceof WebullAuthError } };
+      // The first failure's time: restamped every run, the page would always say
+      // "a few minutes ago", and every run would publish.
+      const since = store.webull?.problem?.at ?? now.toISOString();
+      store.webull = { ...(store.webull ?? { readAt: "", accounts: [] }), problem: { at: since, message, login: err instanceof WebullAuthError } };
       saveHoldingsStore(opts.holdingsFile, store);
     }
     return;
@@ -3051,7 +3054,7 @@ function buildProgram(): Command {
 
   program
     .command("webull-login")
-    .description("Create a Webull access token and wait for its SMS code to be entered in the Webull app")
+    .description("Create a Webull access token and, if Webull asks, wait for its code to be entered in the Webull app")
     .option(...WEBULL_TOKEN_OPTION)
     .action((opts: WebullOpts) => cmdWebullLogin(opts));
 

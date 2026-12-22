@@ -10,7 +10,7 @@ import { applyOrderOp, clientOrderId, inExtendedHours, MAX_STOP_UPDATES, inRegul
 import { base32Decode, base32Encode, stepOf, totpAt, verifyTotp } from "../src/orders/totp.js";
 import { SchwabAuthError } from "../src/providers/schwab.js";
 import { handleMessage, type WatchContext } from "../src/orders/watch.js";
-import type { NewOrder, OrderChange, WebullBalance, WebullOrder, WebullPosition } from "../src/providers/webull.js";
+import { WebullAuthError, WebullError, type NewOrder, type OrderChange, type WebullBalance, type WebullOrder, type WebullPosition } from "../src/providers/webull.js";
 import { openVault } from "../src/web/vault.js";
 
 describe("TOTP", () => {
@@ -320,6 +320,29 @@ describe("stops", () => {
     ]);
     // One code for the lot: it is spent, and stops count toward no limit.
     expect(loadOrdersState(join(dir, "orders-state.json"))).toMatchObject({ usedTotpSteps: [stepOf(NOW)], sentToday: 0 });
+  });
+
+  it("names a dead Webull login once for every stop it held back, and refuses a single op for it", async () => {
+    const changes = ["AAA", "CCC"].map((symbol) => ({ account: "margin", symbol, clientOrderId: `ew${symbol}`, expect: { stopPrice: 44, quantity: 10 }, stopPrice: 45 }));
+    const client = fakeClient({ positions: [position("AAA", 10, 50)], cash: 1000 });
+    client.positions = () => Promise.reject(new WebullAuthError("Webull says the token is INVALID."));
+    const r = await applyOrderOp(op("stops.update", {}, { changes }), context(client));
+    expect(r).toMatchObject({
+      ok: false,
+      message: "No stops were moved. Not moved: AAA, CCC (the Webull login expired. Run webull-login on the machine that runs the checks, then send it again).",
+    });
+    const one = op("stop.replace", { account: "margin", symbol: "AAA", clientOrderId: "ewAAA" }, { stopPrice: 45 }, { stopPrice: 44, quantity: 10 }, totpAt(SECRET, stepOf(NOW) + 1));
+    expect(await applyOrderOp(one, context(client))).toMatchObject({ ok: false, message: expect.stringContaining("Not sent: the Webull login expired") });
+  });
+
+  it("doesn't call a 401 with a good login an expired one, and still says when Webull is down", async () => {
+    const changes = [{ account: "margin", symbol: "AAA", clientOrderId: "ewAAA", expect: { stopPrice: 44, quantity: 10 }, stopPrice: 45 }];
+    for (const [status, step, text] of [[401, 0, "without saying the login expired"], [503, 1, "couldn't be reached"]] as const) {
+      const client = fakeClient({ positions: [], cash: 1000 });
+      client.positions = () => Promise.reject(new WebullError("nope", status));
+      const r = await applyOrderOp(op("stops.update", {}, { changes }, undefined, totpAt(SECRET, stepOf(NOW) + step)), context(client));
+      expect(r.message).toContain(text);
+    }
   });
 
   describe("when Webull takes a stop change and doesn't apply it", () => {
