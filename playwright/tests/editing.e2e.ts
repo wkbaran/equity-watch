@@ -1566,14 +1566,24 @@ test.describe("applying every drift's level at once", () => {
     await expect(page.locator("#queue-bulk")).toBeHidden();
   });
 
-  test("queues one guarded apply per drift row, after a confirm", async ({ page }) => {
+  test("shows a table first, then queues one guarded apply per ticked row", async ({ page }) => {
     await withDrifts(page);
     await storeToken(page);
     await page.goto("/#/queue");
-    const bulk = page.locator("#queue-bulk").getByRole("button", { name: "Apply all 2 drift levels" });
-    await bulk.click();
+    await page.locator("#queue-bulk").getByRole("button", { name: "Apply all 2 drift levels" }).click();
+    const dialog = page.locator("dialog.drift-levels");
+    await expect(dialog).toBeVisible();
+    await expect(dialog.locator("tbody tr")).toHaveCount(2);
+    await expect(dialog.getByLabel("New AA level")).toHaveValue("52.5");
     expect(await queuedOps(page)).toEqual([]);
-    await page.locator("#queue-bulk").getByRole("button", { name: "Click again to confirm" }).click();
+    // Cancel queues nothing.
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+    await expect(dialog).toBeHidden();
+    expect(await queuedOps(page)).toEqual([]);
+
+    await page.locator("#queue-bulk").getByRole("button", { name: "Apply all 2 drift levels" }).click();
+    await dialog.getByRole("button", { name: "Move 2 alerts" }).click();
+    await expect(dialog).toBeHidden();
     await expect.poll(async () => (await queuedOps(page)).length).toBe(2);
     const ops = await queuedOps(page);
     expect(ops.map((o) => [o.type, o.target.revisitId, o.expect.suggestedLevel])).toEqual([
@@ -1582,5 +1592,22 @@ test.describe("applying every drift's level at once", () => {
     ]);
     // Each row now waits on its change, so there is nothing left to apply in bulk.
     await expect(page.locator("#queue-bulk")).toBeHidden();
+  });
+
+  test("leaves an unticked row alone and edits a typed-over level", async ({ page }) => {
+    await withDrifts(page);
+    await storeToken(page);
+    await page.goto("/#/queue");
+    await page.locator("#queue-bulk").getByRole("button", { name: "Apply all 2 drift levels" }).click();
+    const dialog = page.locator("dialog.drift-levels");
+    await dialog.getByLabel("New AA level").fill("53");
+    await expect(dialog.locator("tbody tr").first().getByText("edited")).toBeVisible();
+    await dialog.getByLabel("Move the MSFT alert").uncheck();
+    await dialog.getByRole("button", { name: "Move 1 alert" }).click();
+    await expect.poll(async () => (await queuedOps(page)).length).toBe(1);
+    const [op] = await queuedOps(page);
+    expect([op.type, op.params]).toEqual(["alert.edit", { level: 53 }]);
+    // MSFT's drift was left out, so it is still on offer.
+    await expect(page.locator("#queue-bulk").getByRole("button", { name: "Apply the drift level" })).toBeVisible();
   });
 });

@@ -478,7 +478,9 @@ regular-session prices only:
   the largest no more than a quarter of the ATR). An up alert on a $40 stock with a
   $1.20 ATR is proposed at 42 (41.80 rounded up to the quarter). **Re-suggest**
   proposes again from the latest close. The queue's **Apply all N drift levels**
-  queues one apply per drift row, each checked on its own as its own button's would be.
+  shows the proposals in a table to tick or type over, then queues one apply per ticked
+  row (an edit where the level was typed over), each checked on its own as its own
+  button's would be.
   The distance and the rounding are the user's own, read off the 144 levels above:
   their new level sat a median 1.5 ATRs above price at every price, and the
   structure in daily bars (earlier highs, clusters of closes) placed it no better

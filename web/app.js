@@ -3859,15 +3859,219 @@
    */
   function renderQueueBulk(rows) {
     const slot = $("queue-bulk");
-    const drifts = canEdit() ? rows.filter((r) => r.reason === "drift" && r.suggestedLevel !== null && r.alertCondition && !revisitBusy(r.id)) : [];
+    const drifts = canEdit() ? bulkDrifts(rows) : [];
     slot.hidden = drifts.length === 0;
     if (drifts.length === 0) return slot.replaceChildren();
     const label = drifts.length === 1 ? "Apply the drift level" : `Apply all ${drifts.length} drift levels`;
-    const btn = confirmButton(label, async () => {
-      for (const r of drifts) await submitApply(r, r.alertCondition);
+    const btn = h("button", {
+      type: "button",
+      text: label,
+      title: "Review each drifted alert's proposed level in a table, then move the ones you tick. Each is checked on its own when it lands.",
+      onclick: () => openDriftLevels(drifts),
     });
-    btn.title = "Move each drifted alert to the level on its row and close the row. Each is checked on its own when it lands.";
     slot.replaceChildren(btn, h("span", { class: "note", text: " Each drifted alert moves to the level its row proposes." }));
+  }
+
+  /** Drift rows with a proposal to apply, leaving out any whose alert or entry already waits on a change. */
+  const bulkDrifts = (rows) =>
+    rows.filter((r) => r.reason === "drift" && r.suggestedLevel !== null && r.alertCondition && !revisitBusy(r.id) && pendingFor(r.alertId).length === 0);
+
+  let driftDialog = null;
+
+  /**
+   * The drift levels as a table before anything is queued (the user's ask,
+   * 2026-12-21, modelled on Update stops): one row per drift, every one ticked,
+   * its new level prefilled with the proposal and free to overwrite. A row left
+   * at its proposal goes as `revisit.apply`, guarded on that proposal exactly as
+   * its own Apply button is. An overwritten one goes as `alert.edit` with the
+   * typed level, guarded on the condition, which closes the row as any change to
+   * the symbol does: `revisit.apply` can only apply the number it proposed.
+   */
+  async function openDriftLevels(drifts) {
+    // The queue row carries no live price or ATR; the alert book does, for the gap column.
+    await ensureAlerts();
+    if (driftDialog === null) {
+      driftDialog = h("dialog", { class: "modal ticket stop-updates drift-levels", "aria-labelledby": "drift-levels-title" });
+      document.body.append(driftDialog);
+    }
+    const error = h("p", { class: "form-error", role: "alert" });
+    const send = h("button", { type: "submit" });
+    const summary = h("span", { class: "note stop-updates-summary", "aria-live": "polite" });
+    const all = h("input", { type: "checkbox", "aria-label": "Tick every alert" });
+
+    const lines = drifts.map((r) => {
+      const a = alertById(r.alertId);
+      const was = a?.level ?? r.levelAtTrigger;
+      const proposed = String(r.suggestedLevel);
+      const price = a?.price ?? null;
+      const atr = a?.atr > 0 ? a.atr : null;
+      const check = h("input", { type: "checkbox", "aria-label": `Move the ${r.symbol} alert` });
+      check.checked = true;
+      const level = numberInput(proposed, { class: "price-input", "aria-label": `New ${r.symbol} level` });
+      const move = h("td", { class: "num move" });
+      const gap = h("span", {});
+      const edited = h("span", { class: "tag edited", text: "edited", hidden: true });
+      const reset = h("button", {
+        type: "button",
+        class: "inline-link",
+        text: "Reset",
+        title: `Back to the proposal, ${proposed}`,
+        hidden: true,
+        onclick: () => {
+          level.value = proposed;
+          refresh();
+          level.focus();
+        },
+      });
+      const problem = h("div", { class: "row-error", hidden: true });
+      const tr = h(
+        "tr",
+        {},
+        h("td", { class: "pick" }, check),
+        h(
+          "td",
+          { class: "sym-cell" },
+          h("strong", { text: r.symbol }),
+          h("div", { class: "muted sub-line", text: `${a?.direction ? `${DIRECTION_LABEL[a.direction]} · ` : ""}noticed ${when(r.triggeredAt)}` })
+        ),
+        h("td", { class: "num now", text: money(was) }),
+        h("td", { class: "new-stop" }, level, h("div", { class: "sub-line edit-line" }, edited, reset), problem),
+        move,
+        h(
+          "td",
+          { class: "calc", title: "How far the new level sits from the last price, in ATRs" },
+          gap,
+          h("div", { class: "muted sub-line", text: price === null ? "no price" : `price ${money(price)}` })
+        ),
+        h("td", { class: "calc basis" }, h("span", { class: "sub-line", text: r.suggestionBasis ?? "" }))
+      );
+      const read = () => {
+        const p = positive(level.value);
+        const bad = p === null ? "Enter a level above 0." : price !== null && Math.abs(p - price) < 0.005 ? "Must not be the price." : null;
+        return { p, bad };
+      };
+      const isEdited = () => {
+        const { p } = read();
+        return level.value.trim() !== proposed && p !== r.suggestedLevel;
+      };
+      const show = () => {
+        const { p, bad } = read();
+        const changed = isEdited();
+        edited.hidden = !changed;
+        reset.hidden = !changed;
+        problem.hidden = !(check.checked && bad);
+        problem.textContent = bad ?? "";
+        level.setAttribute("aria-invalid", check.checked && bad ? "true" : "false");
+        move.textContent = p === null || was === null ? "" : signedMove(p - was);
+        move.className = `num move ${p === null || was === null ? "" : p > was ? "up" : p < was ? "down" : ""}`;
+        gap.textContent = p === null || price === null || atr === null ? "–" : `${atrGap((p - price) / atr)} ATR`;
+        level.disabled = !check.checked;
+        tr.classList.toggle("off", !check.checked);
+      };
+      return { r, was, check, level, read, isEdited, show, tr };
+    });
+
+    function refresh() {
+      for (const l of lines) l.show();
+      const on = lines.filter((l) => l.check.checked);
+      const ok = on.filter((l) => l.read().bad === null);
+      const bad = on.length - ok.length;
+      const up = ok.filter((l) => l.was !== null && l.read().p > l.was).length;
+      const down = ok.filter((l) => l.was !== null && l.read().p < l.was).length;
+      const typed = ok.filter((l) => l.isEdited()).length;
+      all.checked = on.length === lines.length;
+      all.indeterminate = on.length > 0 && on.length < lines.length;
+      send.textContent = on.length === 1 ? "Move 1 alert" : `Move ${on.length} alerts`;
+      send.disabled = on.length === 0 || bad > 0;
+      summary.textContent =
+        on.length === 0
+          ? "Nothing ticked."
+          : bad > 0
+            ? `${bad} to fix before sending.`
+            : [up ? `${up} up` : "", down ? `${down} down` : "", typed ? `${typed} edited` : ""].filter(Boolean).join(", ");
+    }
+    for (const l of lines) {
+      l.check.onchange = refresh;
+      l.level.oninput = refresh;
+    }
+    all.onchange = () => {
+      for (const l of lines) l.check.checked = all.checked;
+      refresh();
+    };
+
+    const form = h(
+      "form",
+      {
+        onsubmit: async (e) => {
+          e.preventDefault();
+          error.textContent = "";
+          const chosen = lines.filter((l) => l.check.checked);
+          if (chosen.length === 0) return (error.textContent = "Tick at least one alert.");
+          const wrong = chosen.find((l) => l.read().bad !== null);
+          if (wrong) {
+            wrong.level.focus();
+            return (error.textContent = `${wrong.r.symbol}: ${wrong.read().bad}`);
+          }
+          send.disabled = true;
+          syncPending(); // another tab may have queued a change to one of these since the dialog opened
+          for (const { r, was, read, isEdited } of chosen) {
+            if (revisitBusy(r.id) || pendingFor(r.alertId).length > 0) continue;
+            const p = read().p;
+            const queued = !isEdited()
+              ? await submitApply(r, r.alertCondition)
+              : await submitOp(
+                  { type: "alert.edit", target: { alertId: r.alertId }, expect: { condition: r.alertCondition }, params: { level: p } },
+                  { symbol: r.symbol, alertId: r.alertId, summary: `edit ${r.symbol} level ${was ?? "–"} → ${p}` }
+                );
+            // A refusal has said why in a toast; whatever is left stays on the queue to try again.
+            if (!queued) break;
+          }
+          driftDialog.close();
+        },
+      },
+      h("h2", { id: "drift-levels-title", text: "Apply drift levels" }),
+      h("p", {
+        class: "note",
+        text:
+          "Each level is proposed from the last price, by the ATRs its basis says. " +
+          "Type over any level to set your own. A row leaves the queue when its alert moves, at the next check.",
+      }),
+      h(
+        "div",
+        { class: "table-wrap stop-updates-wrap" },
+        h(
+          "table",
+          { class: "stop-updates-table" },
+          h(
+            "thead",
+            {},
+            h(
+              "tr",
+              {},
+              h("th", { class: "pick" }, all),
+              h("th", { class: "sym-cell", text: "Alert" }),
+              h("th", { class: "num", text: "Now" }),
+              h("th", { class: "new-stop", text: "New level" }),
+              h("th", { class: "num", text: "Move" }),
+              h("th", { class: "calc", text: "From price" }),
+              h("th", { class: "calc", text: "Basis" })
+            )
+          ),
+          h("tbody", {}, ...lines.map((l) => l.tr))
+        )
+      ),
+      h(
+        "div",
+        { class: "stop-updates-foot" },
+        summary,
+        h("div", { class: "modal-buttons" }, h("button", { type: "button", class: "link-button", text: "Cancel", onclick: () => driftDialog.close() }), send)
+      ),
+      error
+    );
+    refresh();
+    driftDialog.replaceChildren(form);
+    driftDialog.showModal();
+    send.focus();
   }
   /**
    * Moves the alert onto the suggested level and closes the entry.

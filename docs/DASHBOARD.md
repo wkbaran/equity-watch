@@ -117,9 +117,12 @@ number as the rail and the overview tile.
 
   A drift row arrives with its proposed level already set (Basis: "1.5 ATR above
   price, rounded up to 25¢"), so its Apply is there from the start. When any drift
-  rows can be applied, **Apply all N drift levels** above the queue queues an apply
-  for each, behind the same click-again confirm. Rows already waiting on a change are
-  left out.
+  rows can be applied, **Apply all N drift levels** above the queue opens a table of
+  them first, as Update stops does: each alert's level now, the proposed level (every
+  row ticked, and free to type over), the move, the new level's distance from the
+  price in ATRs, and the basis. **Move N alerts** queues an apply for each ticked row
+  left at its proposal, and an edit of the level for each one typed over. Rows whose
+  alert or entry is already waiting on a change are left out.
 
   Under the level it says what the suggestion was read off — "Basis: 60d high" —
   because the number alone isn't something you can disagree with. When a fire can't
